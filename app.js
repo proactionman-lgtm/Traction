@@ -307,7 +307,7 @@ function toast(t){ const d=document.createElement("div"); d.className="toast"; d
 
 // ---- data (Supabase) ----
 const COLS=["members","metrics","rocks","todos","issues","meetings"];
-const CFG=window.TRACTION_CONFIG||{};
+const CFG={...(window.TRACTION_CONFIG||{})}; if(typeof CFG.url==="string") CFG.url=CFG.url.trim().replace(/\/(rest|auth)\/v1\/?$/,"").replace(/\/+$/,""); if(typeof CFG.anonKey==="string") CFG.anonKey=CFG.anonKey.trim();
 const BOARD_NAMES={leadership:"Leadership L10",sales:"Sales L10"};
 const DEFAULTS={leadership:{teamName:"Leadership Team",meetingDay:4,l10:[5,5,5,5,5,60,5]},sales:{teamName:"Sales Team",meetingDay:2,l10:[5,5,5,5,5,30,5]}};
 let sb=null, BOARD=null, chan=null;
