@@ -21,19 +21,47 @@ const S = {
   view: (location.hash||"#home").slice(1),
   members:[], metrics:[], rocks:[], todos:[], issues:[], meetings:[],
   settings:{teamName:"Leadership Team", meetingDay:1, l10:[5,5,5,5,5,60,5]},
-  canWrite:null, user:null, boards:[], loaded:false,
+  canWrite:null, user:null, boards:[], loaded:false, idsId:null,
   showDoneTodos:false, showSolvedIssues:false, rockFilter:"all",
   mtg:null // live meeting runner state (per tab)
 };
 const VIEWS = [["home","Dashboard"],["scorecard","Scorecard"],["rocks","Rocks"],["todos","To-Dos"],["issues","Issues"],["meeting","Level 10"],["team","Team"]];
-const SEGS = ["Segue","Scorecard","Rock review","Headlines","To-do list","IDS","Conclude"];
+const SEGS = ["Segue","Rock review","Scorecard","Headlines","To-do list","IDS","Conclude"];
 
 const memberName = id => (S.members.find(m=>m.id===id)||{}).name || "";
 const memberShort = id => { const n=memberName(id); return n ? n.split(" ")[0] : "Unassigned"; };
 const openTodos = () => S.todos.filter(t=>!t.done);
 const openIssues = () => S.issues.filter(i=>i.status!=="solved");
-const metricHit = (m,v) => { if(v==null||v==="") return null; const g=Number(m.goal); const x=Number(v); if(isNaN(g)||isNaN(x)) return null; return m.op==="<=" ? x<=g : m.op==="=" ? x===g : x>=g; };
+const metricHit = (m,v) => { if(v==null||v==="") return null; const g=Number(m.goal); const x=Number(v); if(isNaN(g)){ const gs=String(m.goal??"").trim().toLowerCase(); if(!gs) return null; return String(v).trim().toLowerCase()===gs; } if(isNaN(x)) return null; return m.op==="<=" ? x<=g : m.op==="=" ? x===g : x>=g; };
 const weeks = () => { const s=startOfWeek(today()); return Array.from({length:13},(_,i)=>fmtKey(addDays(s,-7*(12-i)))); };
+// Cadence: weekly measurables are keyed by the Monday of their week; monthly and quarterly ones by the
+// Monday of the week that holds the period's last day (how Bloom Growth exported them), so one value map fits all.
+const CADENCES=[["weekly","Weekly"],["monthly","Monthly"],["quarterly","Quarterly"]];
+const cadenceOf = m => (m.cadence==="monthly"||m.cadence==="quarterly")?m.cadence:"weekly";
+const monthEndKey = (y,mo) => fmtKey(startOfWeek(new Date(y,mo+1,0)));           // mo: 0-11
+const quarterEndKey = (y,q) => fmtKey(startOfWeek(new Date(y,q*3+3,0)));          // q: 0-3
+const periodKeys = cadence => {
+  const t=today();
+  if(cadence==="monthly") return Array.from({length:13},(_,i)=>{ const d=new Date(t.getFullYear(),t.getMonth()-(12-i),1); return monthEndKey(d.getFullYear(),d.getMonth()); });
+  if(cadence==="quarterly") return Array.from({length:8},(_,i)=>{ const qi=t.getFullYear()*4+Math.floor(t.getMonth()/3)-(7-i); return quarterEndKey(Math.floor(qi/4),qi%4); });
+  return weeks();
+};
+const periodLabel = (cadence,k) => { const d=parseKey(k); if(cadence==="weekly") return shortDate(k);
+  // the period whose closing week starts on k: try the month/quarter of the Monday first, then of the Sunday
+  const c=[d,addDays(d,6)].find(x=>cadence==="monthly"?monthEndKey(x.getFullYear(),x.getMonth())===k:quarterEndKey(x.getFullYear(),Math.floor(x.getMonth()/3))===k)||addDays(d,6);
+  return cadence==="monthly"?`${MON[c.getMonth()]} ${String(c.getFullYear()).slice(2)}`:`Q${Math.floor(c.getMonth()/3)+1} ${String(c.getFullYear()).slice(2)}`; };
+// The period the team reports on in this week's meeting: last week, last month, or last quarter.
+const lastPeriod = cadence => { const t=today(); if(cadence==="monthly"){ const d=new Date(t.getFullYear(),t.getMonth()-1,1); return monthEndKey(d.getFullYear(),d.getMonth()); } if(cadence==="quarterly"){ const qi=t.getFullYear()*4+Math.floor(t.getMonth()/3)-1; return quarterEndKey(Math.floor(qi/4),qi%4); } return weeks()[11]; };
+const lastVal = m => { const v=m.values&&m.values[lastPeriod(cadenceOf(m))]; return v==null||v===""?null:v; };
+// To-do completion for the 7 days ending on asOf: everything completed in that window counts,
+// whether it was ticked off in the meeting or during the week; open to-dos already due count as misses.
+const weekCompletion = asOf => {
+  asOf = asOf || todayKey(); const cut = fmtKey(addDays(parseKey(asOf),-7));
+  const done = S.todos.filter(t=>t.done&&t.completedAt&&t.completedAt>cut&&t.completedAt<=asOf);
+  const missed = S.todos.filter(t=>!t.done&&t.due&&t.due<=asOf);
+  const pool = done.length+missed.length;
+  return {done:done.length, missed:missed.length, rate:pool?Math.round(100*done.length/pool):null};
+};
 const fmtVal = (m,v) => { if(v==null||v==="") return ""; const n=Number(v); if(isNaN(n)) return v; return m.unit==="$" ? "$"+n.toLocaleString() : m.unit==="%" ? n+"%" : n.toLocaleString(); };
 
 // ---- rendering ----
@@ -48,7 +76,8 @@ function render(){
 }
 function renderNav(){
   const counts={scorecard:S.metrics.length, rocks:S.rocks.filter(r=>r.status!=="done").length, todos:openTodos().length, issues:openIssues().length, team:S.members.length};
-  $("#nav").innerHTML = VIEWS.map(([k,l])=>`<button class="${S.view===k?"on":""}" data-view="${k}"><span>${l}</span>${counts[k]!=null?`<span class="count">${counts[k]}</span>`:""}</button>`).join("");
+  const navOn=S.view==="ids"?"issues":S.view;
+  $("#nav").innerHTML = VIEWS.map(([k,l])=>`<button class="${navOn===k?"on":""}" data-view="${k}"><span>${l}</span>${counts[k]!=null?`<span class="count">${counts[k]}</span>`:""}</button>`).join("");
   $("#brandName").textContent = S.settings.teamName || "Traction";
 }
 function setView(v){ S.view=v; history.replaceState(null,"","#"+v); render(); $("#main").scrollTop=0; }
@@ -57,7 +86,8 @@ document.addEventListener("click",e=>{ const b=e.target.closest("[data-view]"); 
 function renderMain(){
   const m=$("#main"); const ro = S.canWrite===false ? `<div class="ro">You can view this board but not change it. Ask the owner for Contributor access.</div>` : "";
   const v=S.view;
-  m.innerHTML = ro + ({home:vHome, scorecard:vScorecard, rocks:vRocks, todos:vTodos, issues:vIssues, meeting:vMeeting, team:vTeam}[v]||vHome)();
+  if(v==="ids"&&!S.issues.some(i=>i.id===S.idsId)&&S.loaded){ S.view="issues"; history.replaceState(null,"","#issues"); }
+  m.innerHTML = ro + ({home:vHome, scorecard:vScorecard, rocks:vRocks, todos:vTodos, issues:vIssues, ids:vIds, meeting:vMeeting, team:vTeam}[S.view]||vHome)();
   wireMain(m);
 }
 
@@ -66,18 +96,18 @@ const addBtn = (act,label) => S.canWrite===false ? "" : `<button class="btn prim
 
 // Dashboard
 function vHome(){
-  const wk=weeks(); const cur=wk[12]; const prev=wk[11];
-  const scored=S.metrics.filter(m=>m.values&&m.values[prev]!=null&&m.values[prev]!=="");
-  const hits=scored.filter(m=>metricHit(m,m.values[prev])===true).length;
+  const wk=weeks(); const cur=wk[12];
+  const scored=S.metrics.filter(m=>lastVal(m)!=null);
+  const hits=scored.filter(m=>metricHit(m,lastVal(m))===true).length;
   const rocks=S.rocks.filter(r=>r.status!=="done"); const on=rocks.filter(r=>r.status!=="offtrack").length;
   const td=openTodos(); const over=td.filter(t=>t.due&&t.due<todayKey()).length;
   const iss=openIssues();
   const last=[...S.meetings].sort((a,b)=>b.date.localeCompare(a.date))[0];
-  const misses=scored.filter(m=>metricHit(m,m.values[prev])===false);
+  const misses=scored.filter(m=>metricHit(m,lastVal(m))===false);
   return `<div class="head"><div><div class="eyebrow">${quarterOf(today())} · week of ${shortDate(cur)}</div><h1>${esc(S.settings.teamName)}</h1><p>What the team committed to, and whether it is happening.</p></div>
     <div class="actions"><button class="btn primary" data-view="meeting">Run the Level 10</button></div></div>
   <div class="tiles">
-    <div class="tile ${scored.length?(hits===scored.length?"good":hits/scored.length<.6?"bad":"warn"):""}" data-view="scorecard"><div class="eyebrow">Scorecard · last week</div><div class="big">${scored.length?`${hits}/${scored.length}`:"—"}</div><div class="sub">${scored.length?"measurables on goal":"no numbers entered yet"}</div></div>
+    <div class="tile ${scored.length?(hits===scored.length?"good":hits/scored.length<.6?"bad":"warn"):""}" data-view="scorecard"><div class="eyebrow">Scorecard · last period</div><div class="big">${scored.length?`${hits}/${scored.length}`:"—"}</div><div class="sub">${scored.length?"measurables on goal":"no numbers entered yet"}</div></div>
     <div class="tile ${rocks.length?(on===rocks.length?"good":"warn"):""}" data-view="rocks"><div class="eyebrow">Rocks</div><div class="big">${rocks.length?`${on}/${rocks.length}`:"—"}</div><div class="sub">${rocks.length?"on track this quarter":"no rocks set"}</div></div>
     <div class="tile ${over?"bad":""}" data-view="todos"><div class="eyebrow">To-Dos</div><div class="big">${td.length}</div><div class="sub">${over?`${over} overdue`:"open"}</div></div>
     <div class="tile" data-view="issues"><div class="eyebrow">Issues</div><div class="big">${iss.length}</div><div class="sub">open for IDS</div></div>
@@ -85,7 +115,7 @@ function vHome(){
   </div>
   <div class="grid2">
     <div class="card"><div class="cap"><h3>Off-track measurables</h3><span class="pill">${misses.length}</span></div>
-      ${misses.length?`<ul class="list">${misses.map(m=>`<li><div class="grow"><div class="t">${esc(m.name)}</div><div class="m"><span>${esc(memberShort(m.ownerId))}</span><span class="num">${fmtVal(m,m.values[prev])} vs goal ${esc(m.op)} ${fmtVal(m,m.goal)}</span></div></div><span class="pill bad">Miss</span></li>`).join("")}</ul>`:emptyState("All green last week","Every measurable with a number entered hit its goal.")}
+      ${misses.length?`<ul class="list">${misses.map(m=>`<li><div class="grow"><div class="t">${esc(m.name)}</div><div class="m"><span>${esc(memberShort(m.ownerId))}</span><span class="num">${fmtVal(m,lastVal(m))} vs goal ${esc(m.op)} ${fmtVal(m,m.goal)}</span><span>${periodLabel(cadenceOf(m),lastPeriod(cadenceOf(m)))}</span></div></div><span class="pill bad">Miss</span>${S.canWrite===false?"":`<button class="btn ghost sm" data-act="metricIssue" data-id="${m.id}">Make it an issue</button>`}</li>`).join("")}</ul>`:emptyState("All green last week","Every measurable with a number entered hit its goal.")}
     </div>
     <div class="card"><div class="cap"><h3>Overdue & due this week</h3></div>
       ${(()=>{ const end=fmtKey(addDays(today(),7)); const l=td.filter(t=>t.due&&t.due<=end).sort((a,b)=>a.due.localeCompare(b.due)); return l.length?`<ul class="list">${l.map(t=>todoRow(t)).join("")}</ul>`:emptyState("Nothing due in the next 7 days","To-dos with a due date inside a week land here."); })()}
@@ -101,35 +131,41 @@ function vHome(){
 
 // Scorecard
 function spark(m,wk){
-  const vals=wk.map(k=>m.values&&m.values[k]!=null&&m.values[k]!==""?Number(m.values[k]):null);
+  const vals=wk.map(k=>m.values&&m.values[k]!=null&&m.values[k]!==""&&!isNaN(Number(m.values[k]))?Number(m.values[k]):null);
   const nums=vals.filter(v=>v!=null); if(nums.length<2) return "";
   const g=Number(m.goal); const all=isNaN(g)?nums:nums.concat(g); const lo=Math.min(...all), hi=Math.max(...all); const sp=hi-lo||1;
-  const W=90,H=26; const x=i=>4+i*(W-8)/12; const y=v=>H-3-((v-lo)/sp)*(H-6);
+  const W=90,H=26; const x=i=>4+i*(W-8)/Math.max(1,wk.length-1); const y=v=>H-3-((v-lo)/sp)*(H-6);
   let d=""; vals.forEach((v,i)=>{ if(v==null) return; d+=(d&&vals[i-1]!=null?"L":"M")+x(i).toFixed(1)+" "+y(v).toFixed(1)+" "; });
   const gl=isNaN(g)?"":`<line x1="0" x2="${W}" y1="${y(g).toFixed(1)}" y2="${y(g).toFixed(1)}" stroke="var(--muted)" stroke-dasharray="2 2" stroke-width="1"/>`;
   const lastI=vals.map((v,i)=>v!=null?i:-1).filter(i=>i>=0).pop();
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${gl}<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.5"/><circle cx="${x(lastI).toFixed(1)}" cy="${y(vals[lastI]).toFixed(1)}" r="2.2" fill="var(--accent)"/></svg>`;
 }
 function vScorecard(){
-  const wk=weeks(); const cur=wk[12];
-  const head=`<div class="head"><div><div class="eyebrow">Weekly measurables · 13 weeks</div><h1>Scorecard</h1><p>Enter last week's number in the column for that week. Green hits the goal, red misses it. Week columns are labeled by the Monday they start.</p></div><div class="actions">${addBtn("addMetric","Measurable")}</div></div>`;
+  const head=`<div class="head"><div><div class="eyebrow">Measurables · weekly, monthly, quarterly</div><h1>Scorecard</h1><p>Enter the number in the column for its period. Green hits the goal, red misses it. Weekly columns are labeled by the Monday they start; monthly and quarterly ones by the period they close.</p></div><div class="actions">${addBtn("addMetric","Measurable")}</div></div>`;
   if(!S.metrics.length) return head+`<div class="card">${emptyState("No measurables yet","Add 5 to 15 numbers the team looks at every week: leads, proposals, revenue, on-time delivery, cash.",addBtn("addMetric","Add the first measurable"))}</div>`;
-  const rows=[...S.metrics].sort((a,b)=>(a.order??0)-(b.order??0)).map(m=>{
-    const hits=wk.filter(k=>metricHit(m,m.values&&m.values[k])===true).length; const scored=wk.filter(k=>metricHit(m,m.values&&m.values[k])!=null).length;
-    return `<tr><td><div class="mname"><span>${esc(m.name)}</span><button class="btn ghost sm" data-act="editMetric" data-id="${m.id}" title="Edit">Edit</button></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td>
-    <td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
-    ${wk.map(k=>{ const v=m.values&&m.values[k]; const h=metricHit(m,v); return `<td class="v ${h===true?"good":h===false?"bad":""} ${k===cur?"cur":""}"><input type="text" inputmode="decimal" id="sc-${m.id}-${k}" data-metric="${m.id}" data-week="${k}" value="${esc(v??"")}" ${S.canWrite===false?"readonly":""} aria-label="${esc(m.name)} week of ${shortDate(k)}"></td>`; }).join("")}
-    <td class="spark">${spark(m,wk)}</td><td class="hit">${scored?`${hits}/${scored}`:"—"}</td></tr>`; }).join("");
-  return head+`<div class="scroll"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${wk.map(k=>`<th class="${k===cur?"cur":""}">${shortDate(k)}</th>`).join("")}<th>Trend</th><th>Hit</th></tr></thead><tbody>${rows}</tbody></table></div>
-  <p style="color:var(--muted);font-size:12px;margin-top:8px">Scroll sideways for earlier weeks. The current week is outlined; most teams fill in the previous week before the Level 10.</p>`;
+  const tables=CADENCES.map(([c,label])=>{
+    const ms=[...S.metrics].filter(m=>cadenceOf(m)===c).sort((a,b)=>(a.order??0)-(b.order??0)); if(!ms.length) return "";
+    const wk=periodKeys(c); const cur=c==="weekly"?wk[12]:lastPeriod(c);
+    const rows=ms.map(m=>{
+      const hits=wk.filter(k=>metricHit(m,m.values&&m.values[k])===true).length; const scored=wk.filter(k=>metricHit(m,m.values&&m.values[k])!=null).length;
+      return `<tr><td><div class="mname"><span>${esc(m.name)}</span><span style="display:flex;gap:2px"><button class="btn ghost sm" data-act="metricIssue" data-id="${m.id}" title="Raise this measurable as an issue">Issue</button><button class="btn ghost sm" data-act="editMetric" data-id="${m.id}" title="Edit">Edit</button></span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td>
+      <td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
+      ${wk.map(k=>{ const v=m.values&&m.values[k]; const h=metricHit(m,v); return `<td class="v ${h===true?"good":h===false?"bad":""} ${k===cur?"cur":""}"><input type="text" inputmode="decimal" id="sc-${m.id}-${k}" data-metric="${m.id}" data-week="${k}" value="${esc(v??"")}" ${S.canWrite===false?"readonly":""} aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`; }).join("")}
+      <td class="spark">${spark(m,wk)}</td><td class="hit">${scored?`${hits}/${scored}`:"—"}</td></tr>`; }).join("");
+    return `<div class="sub-h"><h3>${label}</h3><span class="pill">${ms.length}</span></div><div class="scroll"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${wk.map(k=>`<th class="${k===cur?"cur":""}">${periodLabel(c,k)}</th>`).join("")}<th>Trend</th><th>Hit</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }).join("");
+  return head+tables+`<p style="color:var(--muted);font-size:12px;margin-top:8px">Scroll sideways for earlier periods. The outlined column is the one to fill in before the Level 10: last week, last month, or last quarter.</p>`;
 }
 
 // Rocks
+const MS_STATUS=[["notstarted","Not started"],["inprocess","In process"],["complete","Complete"]];
+const msStatus = x => x.status||(x.done?"complete":"notstarted");
 function rockRow(r){
   const st=r.status==="done"?"good":r.status==="offtrack"?"bad":"good"; const lbl=r.status==="done"?"Done":r.status==="offtrack"?"Off track":"On track";
-  const ms=(r.milestones||[]); const md=ms.filter(x=>x.done).length;
+  const ms=(r.milestones||[]); const md=ms.filter(x=>msStatus(x)==="complete").length;
   const late=r.status!=="done"&&r.due&&r.due<todayKey();
-  return `<li class="${r.status==="done"?"done":""}"><div class="grow"><div class="t">${esc(r.title)}</div><div class="m"><span>${esc(memberShort(r.ownerId))}</span><span class="${late?"overdue":""}">due ${esc(longDate(r.due))}</span>${ms.length?`<span>${md}/${ms.length} milestones</span>`:""}</div></div>
+  const msList=ms.length?`<details class="desc"><summary>${md}/${ms.length} milestones complete</summary><ul class="mslist">${ms.map(x=>{ const s=msStatus(x); const ml=r.status!=="done"&&s!=="complete"&&x.due&&x.due<todayKey(); return `<li class="${s}"><span class="pill ${s==="complete"?"good":s==="inprocess"?"accent":""}">${MS_STATUS.find(z=>z[0]===s)[1]}</span><span class="${s==="complete"?"ms-done":""}">${esc(x.t)}</span>${x.due?`<span class="${ml?"overdue":""}" style="margin-left:auto;white-space:nowrap">${ml?"overdue · ":""}${shortDate(x.due)}</span>`:""}</li>`; }).join("")}</ul></details>`:"";
+  return `<li class="${r.status==="done"?"done":""}"><div class="grow"><div class="t">${esc(r.title)}</div><div class="m"><span>${esc(memberShort(r.ownerId))}</span><span class="${late?"overdue":""}">due ${esc(longDate(r.due))}</span></div>${msList}</div>
   ${S.canWrite===false?`<span class="pill ${st}">${lbl}</span>`:`<div class="seg"><button class="${r.status==="ontrack"||!r.status?"on":""}" data-act="rockStatus" data-id="${r.id}" data-v="ontrack">On</button><button class="${r.status==="offtrack"?"on":""}" data-act="rockStatus" data-id="${r.id}" data-v="offtrack">Off</button><button class="${r.status==="done"?"on":""}" data-act="rockStatus" data-id="${r.id}" data-v="done">Done</button></div><button class="btn ghost sm" data-act="editRock" data-id="${r.id}">Edit</button>`}</li>`;
 }
 function vRocks(){
@@ -145,26 +181,81 @@ function vRocks(){
 // To-Dos
 function todoRow(t){
   const late=!t.done&&t.due&&t.due<todayKey();
-  return `<li class="${t.done?"done":""}"><input type="checkbox" class="chk" id="td-${t.id}" data-act="toggleTodo" data-id="${t.id}" ${t.done?"checked":""} ${S.canWrite===false?"disabled":""} aria-label="Done"><div class="grow"><div class="t">${esc(t.title)}</div><div class="m"><span>${esc(memberShort(t.ownerId))}</span>${t.due?`<span class="${late?"overdue":""}">${late?"overdue · ":"due "}${shortDate(t.due)}</span>`:""}${t.done&&t.completedAt?`<span>done ${shortDate(t.completedAt)}</span>`:""}</div></div>${S.canWrite===false?"":`<button class="btn ghost sm" data-act="editTodo" data-id="${t.id}">Edit</button>`}</li>`;
+  const iss=t.issueId?S.issues.find(x=>x.id===t.issueId):null;
+  return `<li class="${t.done?"done":""}"><input type="checkbox" class="chk" id="td-${t.id}" data-act="toggleTodo" data-id="${t.id}" ${t.done?"checked":""} ${S.canWrite===false?"disabled":""} aria-label="Done"><div class="grow"><div class="t">${esc(t.title)}</div><div class="m"><span>${esc(memberShort(t.ownerId))}</span>${t.due?`<span class="${late?"overdue":""}">${late?"overdue · ":"due "}${shortDate(t.due)}</span>`:""}${t.done&&t.completedAt?`<span>done ${shortDate(t.completedAt)}</span>`:""}${iss?`<button class="linkish" data-act="openIds" data-id="${iss.id}">from IDS: ${esc(iss.title)}</button>`:""}</div>${t.description?`<details class="desc"><summary>Details</summary><div>${esc(t.description)}</div></details>`:""}</div>${S.canWrite===false?"":`<button class="btn ghost sm" data-act="editTodo" data-id="${t.id}">Edit</button>`}</li>`;
 }
 function vTodos(){
   const head=`<div class="head"><div><div class="eyebrow">7-day commitments</div><h1>To-Dos</h1><p>Each to-do has one owner and should be done within seven days. Aim for 90% done when you review them in the Level 10.</p></div><div class="actions"><div class="seg"><button class="${!S.showDoneTodos?"on":""}" data-act="todoFilter" data-v="open">Open</button><button class="${S.showDoneTodos?"on":""}" data-act="todoFilter" data-v="done">Done</button></div>${addBtn("addTodo","To-do")}</div></div>`;
   const list=(S.showDoneTodos?S.todos.filter(t=>t.done).sort((a,b)=>(b.completedAt||"").localeCompare(a.completedAt||"")):openTodos().sort((a,b)=>(a.due||"9").localeCompare(b.due||"9")));
   if(!list.length) return head+`<div class="card">${emptyState(S.showDoneTodos?"Nothing completed yet":"No open to-dos","To-dos usually come out of the issues solved in the Level 10.",S.showDoneTodos?"":addBtn("addTodo","Add a to-do"))}</div>`;
-  const rate=(()=>{ const cut=fmtKey(addDays(today(),-7)); const recent=S.todos.filter(t=>(t.createdAt||"")>=cut||(t.completedAt||"")>=cut||(!t.done&&t.due&&t.due>=cut&&t.due<=todayKey())); const d=recent.filter(t=>t.done).length; return recent.length?Math.round(100*d/recent.length):null; })();
-  return head+(rate!=null?`<div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(170px,220px))"><div class="tile ${rate>=90?"good":rate>=70?"warn":"bad"}"><div class="eyebrow">7-day completion</div><div class="big">${rate}%</div><div class="sub">target 90%</div></div></div>`:"")+`<div class="card"><ul class="list">${list.map(todoRow).join("")}</ul></div>`;
+  return head+completionTile()+`<div class="card"><ul class="list">${list.map(todoRow).join("")}</ul></div>`;
+}
+function completionTile(asOf){
+  const w=weekCompletion(asOf); if(w.rate==null) return "";
+  return `<div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(170px,220px))"><div class="tile ${w.rate>=90?"good":w.rate>=70?"warn":"bad"}" data-view="todos"><div class="eyebrow">7-day completion</div><div class="big">${w.rate}%</div><div class="sub">${w.done} done this week · ${w.missed} past due · target 90%</div></div></div>`;
 }
 
 // Issues
 function sortIssues(l){ return [...l].sort((a,b)=>((a.priority||9)-(b.priority||9))||(a.createdAt||"").localeCompare(b.createdAt||"")); }
 function issueRow(i,compact){
-  return `<li class="${i.status==="solved"?"done":""}">${S.canWrite===false||i.status==="solved"?(i.priority&&i.priority<4?`<span class="pill accent">#${i.priority}</span>`:""):`<div class="prio">${[1,2,3].map(p=>`<button class="${i.priority===p?"on":""}" data-act="issuePrio" data-id="${i.id}" data-v="${p}" title="Priority ${p}">${p}</button>`).join("")}</div>`}<div class="grow"><div class="t">${esc(i.title)}</div><div class="m"><span>${esc(memberShort(i.ownerId))}</span>${i.createdAt?`<span>raised ${shortDate(i.createdAt)}</span>`:""}${i.notes&&!compact?`<span>${esc(i.notes)}</span>`:""}${i.status==="solved"&&i.solvedAt?`<span>solved ${shortDate(i.solvedAt)}</span>`:""}</div></div>${S.canWrite===false||compact?"":(i.status==="solved"?`<button class="btn ghost sm" data-act="reopenIssue" data-id="${i.id}">Reopen</button>`:`<button class="btn sm" data-act="solveIssue" data-id="${i.id}">Solved</button><button class="btn ghost sm" data-act="editIssue" data-id="${i.id}">Edit</button>`)}</li>`;
+  const worked=(i.identify||i.discuss||i.solve)?`<span class="pill accent" title="IDS notes started">IDS</span>`:"";
+  const linked=S.todos.filter(t=>t.issueId===i.id); const linkedTxt=linked.length?`<span>${linked.filter(t=>t.done).length}/${linked.length} to-dos done</span>`:"";
+  return `<li class="${i.status==="solved"?"done":""}">${S.canWrite===false||i.status==="solved"?(i.priority&&i.priority<4?`<span class="pill accent">#${i.priority}</span>`:""):`<div class="prio">${[1,2,3].map(p=>`<button class="${i.priority===p?"on":""}" data-act="issuePrio" data-id="${i.id}" data-v="${p}" title="Priority ${p}">${p}</button>`).join("")}</div>`}<div class="grow"><div class="t"><button class="linkish t" data-act="openIds" data-id="${i.id}" title="Open the IDS page">${esc(i.title)}</button></div><div class="m"><span>${esc(memberShort(i.ownerId))}</span>${i.createdAt?`<span>raised ${shortDate(i.createdAt)}</span>`:""}${i.notes&&!compact?`<span>${esc(i.notes)}</span>`:""}${linkedTxt}${i.status==="solved"&&i.solvedAt?`<span>solved ${shortDate(i.solvedAt)}</span>`:""}${worked}</div></div><button class="btn ${compact?"ghost ":""}sm" data-act="openIds" data-id="${i.id}">IDS</button>${S.canWrite===false||compact?"":(i.status==="solved"?`<button class="btn ghost sm" data-act="reopenIssue" data-id="${i.id}">Reopen</button>`:`<button class="btn ghost sm" data-act="solveIssue" data-id="${i.id}">Solved</button><button class="btn ghost sm" data-act="editIssue" data-id="${i.id}">Edit</button>`)}</li>`;
+}
+
+// IDS page: one issue, full width, three working sections that save as you type.
+const IDS_SECTIONS=[["identify","Identify","What is the real issue? Separate the symptom from the root cause. Agree on one sentence."],["discuss","Discuss","Everyone says what they need to once, no tangents. Capture the facts, options and trade-offs."],["solve","Solve","The decision. Who does what by when. Each action becomes a to-do below."]];
+function idsContext(i){
+  const line=(label,v)=>v&&v.trim()?`${label}: ${v.trim()}`:"";
+  return [`Issue: ${i.title}`,line("Identified",i.identify||i.notes),line("Discussed",i.discuss),line("Solution",i.solve)].filter(Boolean).join("\n");
+}
+function vIds(){
+  const i=S.issues.find(x=>x.id===S.idsId); if(!i) return vIssues();
+  const ro=S.canWrite===false; const solved=i.status==="solved";
+  const linked=S.todos.filter(t=>t.issueId===i.id).sort((a,b)=>(a.done?1:0)-(b.done?1:0)||(a.due||"9").localeCompare(b.due||"9"));
+  const metric=i.metricId?S.metrics.find(m=>m.id===i.metricId):null;
+  return `<div class="head"><div><div class="eyebrow"><button class="linkish" data-view="issues">Issues</button> · Identify · Discuss · Solve</div><h1>${esc(i.title)}</h1><p><span>${esc(memberName(i.ownerId)||"Unassigned")}</span>${i.createdAt?` · raised ${longDate(i.createdAt)}`:""}${i.priority&&i.priority<4?` · priority #${i.priority}`:""}${solved?` · <span class="pill good">Solved${i.solvedAt?" "+shortDate(i.solvedAt):""}</span>`:""}${metric?` · from measurable <strong>${esc(metric.name)}</strong>`:""}</p>${i.notes?`<p style="margin-top:6px">${esc(i.notes)}</p>`:""}</div>
+    <div class="actions">${S.mtg?`<button class="btn" data-view="meeting">Back to meeting</button>`:""}${ro?"":`<button class="btn" data-act="editIssue" data-id="${i.id}">Edit</button>${solved?`<button class="btn" data-act="reopenIssue" data-id="${i.id}">Reopen</button>`:`<button class="btn primary" data-act="solveIssue" data-id="${i.id}">Mark solved</button>`}`}</div></div>
+  <div class="ids">${IDS_SECTIONS.map(([k,label,hint],n)=>`<div class="card ids-sec"><div class="cap"><h3><span class="num" style="color:var(--muted);margin-right:8px">${n+1}</span>${label}</h3><span class="ids-saved" id="saved-${k}"></span></div><div class="body"><p class="hint">${hint}</p><textarea data-ids="${k}" ${ro?"readonly":""} placeholder="${esc(label)} notes…">${esc(k==="identify"?(i.identify??""):(i[k]??""))}</textarea></div></div>`).join("")}</div>
+  <div class="card" style="margin-top:14px"><div class="cap"><h3>To-dos from this IDS</h3><div class="actions">${ro?"":`<button class="btn primary sm" data-act="idsTodo" data-id="${i.id}">+ Context-aware to-do</button>`}</div></div>
+    ${linked.length?`<ul class="list">${linked.map(todoRow).join("")}</ul>`:emptyState("No to-dos yet","A context-aware to-do carries the Identify, Discuss and Solve notes into its details, so the owner has the whole picture.")}</div>`;
 }
 function vIssues(){
   const head=`<div class="head"><div><div class="eyebrow">Identify · Discuss · Solve</div><h1>Issues</h1><p>Anything in the way. Pick the top three before IDS, solve them one at a time, and turn each solution into a to-do.</p></div><div class="actions"><div class="seg"><button class="${!S.showSolvedIssues?"on":""}" data-act="issueFilter" data-v="open">Open</button><button class="${S.showSolvedIssues?"on":""}" data-act="issueFilter" data-v="solved">Solved</button></div>${addBtn("addIssue","Issue")}</div></div>`;
   const list=S.showSolvedIssues?[...S.issues.filter(i=>i.status==="solved")].sort((a,b)=>(b.solvedAt||"").localeCompare(a.solvedAt||"")):sortIssues(openIssues());
   if(!list.length) return head+`<div class="card">${emptyState(S.showSolvedIssues?"No solved issues yet":"Issues list is clear","Raise issues as they come up; the list is where the Level 10 spends most of its time.",S.showSolvedIssues?"":addBtn("addIssue","Add an issue"))}</div>`;
   return head+`<div class="card"><ul class="list">${list.map(i=>issueRow(i,false)).join("")}</ul></div>`;
+}
+
+// Meeting summary, generated at Conclude from what changed on the board this week and this meeting.
+function meetingSummary(mt){
+  const cut=fmtKey(addDays(parseKey(mt.date),-7)); const w=weekCompletion(mt.date);
+  const who=id=>memberName(id)||"Unassigned"; const first=id=>memberShort(id);
+  const byOwner=list=>{ const g={}; list.forEach(t=>{ (g[t.ownerId||""]=g[t.ownerId||""]||[]).push(t); }); return Object.keys(g).sort((a,b)=>who(a).localeCompare(who(b))).map(k=>[k,g[k]]); };
+  const isNew=t=>(t.createdTs&&t.createdTs>=mt.start)||(!t.createdTs&&t.createdAt===mt.date);
+  const completed=S.todos.filter(t=>t.done&&t.completedAt&&t.completedAt>cut&&t.completedAt<=mt.date);
+  const started=S.todos.filter(t=>isNew(t));
+  const open=openTodos();
+  const touched=mt.idsTouched||{};
+  const idsIssues=S.issues.filter(i=>touched[i.id]||(i.solvedAt===mt.date)||[i.identifyAt,i.discussAt,i.solveAt].includes(mt.date));
+  const solved=idsIssues.filter(i=>i.status==="solved"); const stillOpen=idsIssues.filter(i=>i.status!=="solved");
+  const trim=(s,n=240)=>{ s=(s||"").trim().replace(/\s+/g," "); return s.length>n?s.slice(0,n-1)+"…":s; };
+  const L=[];
+  L.push(`LEVEL 10 — ${S.settings.teamName} — ${longDate(mt.date)}`);
+  L.push(`Rating ${mt.rating!=null?mt.rating+"/10":"—"} · ${Math.round((Date.now()-mt.start)/60000)} min · To-do completion this week ${w.rate!=null?w.rate+"%":"—"} (${w.done} done, ${w.missed} past due) · Issues solved ${mt.solved}`);
+  L.push("", `TO-DOS COMPLETED THIS WEEK (${completed.length})`);
+  if(completed.length) byOwner(completed).forEach(([k,l])=>l.forEach(t=>L.push(`- ${first(k)}: ${t.title} (done ${shortDate(t.completedAt)})`))); else L.push("- none");
+  L.push("", `TO-DOS STARTED THIS MEETING (${started.length})`);
+  if(started.length) byOwner(started).forEach(([k,l])=>l.forEach(t=>L.push(`- ${first(k)}: ${t.title}${t.due?" — due "+shortDate(t.due):""}`))); else L.push("- none");
+  L.push("", "IDS");
+  if(!idsIssues.length) L.push("- no issues worked this meeting");
+  if(solved.length){ L.push("Solved:"); solved.forEach(i=>{ L.push(`- ${i.title} (${first(i.ownerId)})`); if(i.solve) L.push(`  Conclusion: ${trim(i.solve)}`); const td=S.todos.filter(t=>t.issueId===i.id&&!t.done); td.forEach(t=>L.push(`  → ${first(t.ownerId)}: ${t.title}${t.due?" by "+shortDate(t.due):""}`)); }); }
+  if(stillOpen.length){ L.push("Discussed, still open:"); stillOpen.forEach(i=>{ L.push(`- ${i.title} (${first(i.ownerId)})`); const note=i.solve||i.discuss||i.identify; if(note) L.push(`  Where it stands: ${trim(note)}`); }); }
+  L.push("", "ACTION STEPS BY PERSON (open to-dos going into next week)");
+  if(!open.length) L.push("- nothing open");
+  byOwner(open).forEach(([k,l])=>{ L.push(who(k)); l.sort((a,b)=>(a.due||"9").localeCompare(b.due||"9")).forEach(t=>{ const late=t.due&&t.due<mt.date; L.push(`  [${isNew(t)?"NEW":"CARRY OVER"}] ${t.title}${t.due?" — due "+shortDate(t.due):""}${late?" (overdue)":""}`); }); });
+  if(mt.notes&&mt.notes.trim()) L.push("", "CASCADING MESSAGES / NOTES", mt.notes.trim());
+  return L.join("\n");
 }
 
 // Level 10 meeting
@@ -176,7 +267,7 @@ function vMeeting(){
   if(!mt){
     return `<div class="head"><div><div class="eyebrow">Weekly meeting pulse · ${total} minutes</div><h1>Level 10 Meeting</h1><p>Same day, same time, same agenda. The runner keeps time per segment and pulls in the scorecard, rocks, to-dos and issues as you reach them.</p></div><div class="actions"><button class="btn primary" data-act="startMtg">Start meeting</button></div></div>
     <div class="grid2"><div class="card"><div class="cap"><h3>Agenda</h3><span class="pill">${total} min</span></div><ul class="list">${SEGS.map((s,i)=>`<li><div class="grow"><div class="t">${s}</div></div><span class="num" style="color:var(--muted)">${durs[i]} min</span></li>`).join("")}</ul></div>
-    <div class="card"><div class="cap"><h3>Past meetings</h3>${avg?`<span class="pill accent">avg ${avg.toFixed(1)}</span>`:""}</div>${past.length?`<ul class="list">${past.slice(0,12).map(p=>`<li><div class="grow"><div class="t">${longDate(p.date)}</div><div class="m">${p.todosDone!=null?`<span>${p.todosDone}% to-dos done</span>`:""}${p.issuesSolved!=null?`<span>${p.issuesSolved} issues solved</span>`:""}${p.notes?`<span>${esc(p.notes)}</span>`:""}</div></div><span class="pill ${p.rating>=8?"good":p.rating>=6?"warn":"bad"}">${p.rating?p.rating.toFixed(1):"—"}</span></li>`).join("")}</ul>`:emptyState("No meetings logged","Run one and rate it at the end. The history shows up here.")}</div></div>`;
+    <div class="card"><div class="cap"><h3>Past meetings</h3>${avg?`<span class="pill accent">avg ${avg.toFixed(1)}</span>`:""}</div>${past.length?`<ul class="list">${past.slice(0,12).map(p=>`<li><div class="grow"><div class="t">${longDate(p.date)}</div><div class="m">${p.todosDone!=null?`<span>${p.todosDone}% to-dos done</span>`:""}${p.issuesSolved!=null?`<span>${p.issuesSolved} issues solved</span>`:""}${p.notes?`<span>${esc(p.notes)}</span>`:""}</div></div>${p.summary?`<button class="btn ghost sm" data-act="showSummary" data-id="${p.id}">Summary</button>`:""}<span class="pill ${p.rating>=8?"good":p.rating>=6?"warn":"bad"}">${p.rating?Number(p.rating).toFixed(1):"—"}</span></li>`).join("")}</ul>`:emptyState("No meetings logged","Run one and rate it at the end. The history shows up here.")}</div></div>`;
   }
   const i=mt.seg; const wk=weeks(); const prev=wk[11];
   const elapsed=Math.floor((Date.now()-mt.segStart)/1000); const budget=durs[i]*60; const left=budget-elapsed;
@@ -184,14 +275,15 @@ function vMeeting(){
   const clock=`${left<0?"-":""}${pad(Math.floor(Math.abs(left)/60))}:${pad(Math.abs(left)%60)}`;
   let body="";
   if(i===0) body=`<p>Go around the room. Each person shares one personal and one business best from the last seven days. No discussion.</p>`;
-  if(i===1){ const rows=[...S.metrics].sort((a,b)=>(a.order??0)-(b.order??0)); body=rows.length?`<ul class="list">${rows.map(m=>{ const v=m.values&&m.values[prev]; const h=metricHit(m,v); return `<li><div class="grow"><div class="t">${esc(m.name)}</div><div class="m"><span>${esc(memberShort(m.ownerId))}</span><span class="num">${v==null||v===""?"no number":fmtVal(m,v)+" vs "+m.op+" "+fmtVal(m,m.goal)}</span></div></div>${h===true?`<span class="pill good">On</span>`:h===false?`<span class="pill bad">Off</span><button class="btn sm" data-act="dropIssue" data-text="${esc(m.name+" missed goal (week of "+shortDate(prev)+")")}" data-owner="${m.ownerId||""}">Drop to issues</button>`:`<span class="pill">—</span>`}</li>`; }).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Report numbers only. Anything off track drops to the issues list.</p>`:emptyState("No measurables","Add them on the Scorecard page."); }
-  if(i===2){ const l=S.rocks.filter(r=>r.status!=="done"); body=l.length?`<ul class="list">${l.map(r=>rockRow(r).replace("</li>",`${r.status==="offtrack"?`<button class="btn sm" data-act="dropIssue" data-text="${esc("Rock off track: "+r.title)}" data-owner="${r.ownerId||""}">Drop to issues</button>`:""}</li>`)).join("")}</ul>`:emptyState("No rocks","Set them on the Rocks page."); }
+  if(i===1){ const l=S.rocks.filter(r=>r.status!=="done"); body=l.length?`<ul class="list">${l.map(r=>rockRow(r).replace("</li>",`${r.status==="offtrack"?`<button class="btn sm" data-act="dropIssue" data-text="${esc("Rock off track: "+r.title)}" data-owner="${r.ownerId||""}">Drop to issues</button>`:""}</li>`)).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">On track or off track only. Off-track rocks drop to the issues list.</p>`:emptyState("No rocks","Set them on the Rocks page."); }
+  if(i===2){ const rows=[...S.metrics].sort((a,b)=>(cadenceOf(a)===cadenceOf(b)?0:cadenceOf(a)==="weekly"?-1:cadenceOf(b)==="weekly"?1:cadenceOf(a)==="monthly"?-1:1)||(a.order??0)-(b.order??0)); body=rows.length?`<ul class="list">${rows.map(m=>{ const c=cadenceOf(m); const v=lastVal(m); const h=metricHit(m,v); return `<li><div class="grow"><div class="t">${esc(m.name)}</div><div class="m"><span>${esc(memberShort(m.ownerId))}</span><span class="num">${v==null?"no number":fmtVal(m,v)+" vs "+m.op+" "+fmtVal(m,m.goal)}</span><span>${periodLabel(c,lastPeriod(c))}${c!=="weekly"?" · "+c:""}</span></div></div>${h===true?`<span class="pill good">On</span>`:h===false?`<span class="pill bad">Off</span>`:`<span class="pill">—</span>`}<button class="btn ${h===false?"":"ghost "}sm" data-act="metricIssue" data-id="${m.id}">Make it an issue</button></li>`; }).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Report numbers only. Anything that needs discussion drops to the issues list.</p>`:emptyState("No measurables","Add them on the Scorecard page."); }
   if(i===3) body=`<p>Customer and employee headlines: good news and bad news in a sentence each. Anything that needs discussion drops to the issues list.</p><div class="f"><label for="hl">Headline</label><div style="display:flex;gap:8px"><input type="text" id="hl" placeholder="e.g. ECOS executive presentation went well"><button class="btn" data-act="dropIssue" data-from="hl">Drop to issues</button></div></div>`;
-  if(i===4){ const l=openTodos().sort((a,b)=>(a.due||"9").localeCompare(b.due||"9")); body=l.length?`<ul class="list">${l.map(todoRow).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Done or not done. Not done twice becomes an issue.</p>`:emptyState("No open to-dos","Nothing to review."); }
-  if(i===5){ const l=sortIssues(openIssues()); body=`<div style="padding:10px 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="eyebrow">Solved this meeting: ${mt.solved}</span><button class="btn sm" data-act="addIssue">+ Issue</button><button class="btn sm" data-act="addTodo">+ To-do</button></div>`+(l.length?`<ul class="list">${l.map(x=>issueRow(x,false)).join("")}</ul>`:emptyState("Issues list is clear","Add one above or move on to conclude.")); }
-  if(i===6){ const td=openTodos(); body=`<div class="body"><p>Recap new to-dos (${td.length} open), agree the cascading messages, then everyone rates the meeting 1 to 10.</p>
+  if(i===4){ const cut=fmtKey(addDays(today(),-7)); const l=S.todos.filter(t=>!t.done||(t.completedAt&&t.completedAt>cut)).sort((a,b)=>(a.done?1:0)-(b.done?1:0)||(a.due||"9").localeCompare(b.due||"9")); body=`<div style="padding:12px 14px 0">${completionTile()||`<p class="eyebrow">No to-dos due yet</p>`}</div>`+(l.length?`<ul class="list">${l.map(todoRow).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Done or not done. Anything completed during the week already counts; tick off the rest here. Not done twice becomes an issue.</p>`:emptyState("No to-dos","Nothing to review.")); }
+  if(i===5){ const l=sortIssues(openIssues()); body=`<div style="padding:10px 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="eyebrow">Solved this meeting: ${mt.solved}</span><button class="btn sm" data-act="addIssue">+ Issue</button><button class="btn sm" data-act="addTodo">+ To-do</button></div>`+(l.length?`<ul class="list">${l.map(x=>issueRow(x,false)).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Open an issue's IDS page to work it: identify, discuss, solve, then turn the solution into to-dos.</p>`:emptyState("Issues list is clear","Add one above or move on to conclude.")); }
+  if(i===6){ const td=openTodos(); if(!mt.summaryEdited) mt.summary=meetingSummary(mt); body=`<div class="body"><p>Recap new to-dos (${td.length} open), agree the cascading messages, then everyone rates the meeting 1 to 10.</p>
     <div class="f"><label>Your rating</label><div class="rating">${[1,2,3,4,5,6,7,8,9,10].map(n=>`<button class="${mt.rating===n?"on":""}" data-act="rate" data-v="${n}">${n}</button>`).join("")}</div></div>
     <div class="f"><label for="mnotes">Cascading messages / notes</label><textarea id="mnotes">${esc(mt.notes||"")}</textarea></div>
+    <div class="f"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><label for="msummary">Meeting summary</label><span class="actions"><button type="button" class="btn ghost sm" data-act="regenSummary">Regenerate</button><button type="button" class="btn sm" data-act="copySummary">Copy</button></span></div><textarea id="msummary" class="summary" spellcheck="false">${esc(mt.summary||"")}</textarea><p class="hint">Built from this week's to-dos, the IDS notes and what's still open. Edit anything before saving; it's kept with the meeting.</p></div>
     ${S.canWrite===false?"":`<button class="btn primary" data-act="finishMtg">Save and end meeting</button>`}</div>`; }
   return `<div class="head"><div><div class="eyebrow">Level 10 · ${longDate(mt.date)}</div><h1>${SEGS[i]}</h1></div><div class="timer"><div class="clock ${left<0?"over":""}" id="clock">${clock}</div><div class="tot">${durs[i]} min segment · ${pad(Math.floor(totalEl/60))}:${pad(totalEl%60)} total of ${total}</div><button class="btn" data-act="prevSeg" ${i===0?"disabled":""}>Back</button>${i<6?`<button class="btn primary" data-act="nextSeg">Next: ${SEGS[i+1]}</button>`:""}<button class="btn ghost" data-act="abortMtg">Discard</button></div></div>
   <div class="agenda"><div class="steps">${SEGS.map((s,k)=>`<button class="step ${k===i?"on":k<i?"past":""}" data-act="gotoSeg" data-v="${k}"><span class="n">${k+1}</span><span class="l">${s}</span><span class="min">${durs[k]}m</span></button>`).join("")}</div><div class="card">${body}</div></div>`;
@@ -224,31 +316,33 @@ const txt=(id,label,val,ph="",type="text")=>`<div class="f"><label for="${id}">$
 
 function metricDialog(m){
   m=m||{};
-  dialog(m.id?"Edit measurable":"New measurable", txt("mName","Name",m.name,"e.g. First meetings booked")+ownerSel("mOwner",m.ownerId)+`<div class="frow">${txt("mGoal","Weekly goal",m.goal,"","number")}<div class="f"><label for="mOp">Goal rule</label><select id="mOp">${[[">=","At least (≥)"],["<=","At most (≤)"],["=","Exactly (=)"]].map(([v,l])=>`<option value="${v}" ${(m.op||">=")===v?"selected":""}>${l}</option>`).join("")}</select></div></div><div class="f"><label for="mUnit">Unit</label><select id="mUnit">${[["#","Count"],["$","Dollars"],["%","Percent"]].map(([v,l])=>`<option value="${v}" ${(m.unit||"#")===v?"selected":""}>${l}</option>`).join("")}</select></div>`,
-    get=>{ const data={name:get("mName"),ownerId:get("mOwner"),goal:Number(get("mGoal")),op:get("mOp"),unit:get("mUnit")}; if(!data.name) return; if(m.id) upd("metrics",m.id,data); else add("metrics",{...data,order:S.metrics.length,values:{},createdAt:todayKey()}); },
+  dialog(m.id?"Edit measurable":"New measurable", txt("mName","Name",m.name,"e.g. First meetings booked")+ownerSel("mOwner",m.ownerId)+`<div class="frow">${txt("mGoal","Goal",m.goal,"a number, or Yes/No")}<div class="f"><label for="mOp">Goal rule</label><select id="mOp">${[[">=","At least (≥)"],["<=","At most (≤)"],["=","Exactly (=)"]].map(([v,l])=>`<option value="${v}" ${(m.op||">=")===v?"selected":""}>${l}</option>`).join("")}</select></div></div><div class="frow"><div class="f"><label for="mUnit">Unit</label><select id="mUnit">${[["#","Count"],["$","Dollars"],["%","Percent"]].map(([v,l])=>`<option value="${v}" ${(m.unit||"#")===v?"selected":""}>${l}</option>`).join("")}</select></div><div class="f"><label for="mCad">Cadence</label><select id="mCad">${CADENCES.map(([v,l])=>`<option value="${v}" ${cadenceOf(m)===v?"selected":""}>${l}</option>`).join("")}</select></div></div>`,
+    get=>{ const g=get("mGoal"); const data={name:get("mName"),ownerId:get("mOwner"),goal:g!==""&&!isNaN(Number(g))?Number(g):g,op:get("mOp"),unit:get("mUnit"),cadence:get("mCad")}; if(!data.name) return; if(m.id) upd("metrics",m.id,data); else add("metrics",{...data,order:S.metrics.length,values:{},createdAt:todayKey()}); },
     m.id?()=>del("metrics",m.id):null);
-  $("#mGoal").step="any";
 }
 function rockDialog(r){
   r=r||{}; const ms=(r.milestones||[]).slice();
   dialog(r.id?"Edit rock":"New rock", txt("rTitle","Rock",r.title,"Specific, measurable, done by quarter end")+ownerSel("rOwner",r.ownerId)+txt("rDue","Due",r.due||fmtKey(quarterEnd(today())),"","date")+`<div class="f"><label>Milestones</label><div class="ms" id="msList"></div><button type="button" class="btn sm" id="msAdd">+ Milestone</button></div>`,
-    get=>{ const data={title:get("rTitle"),ownerId:get("rOwner"),due:get("rDue"),milestones:[...document.querySelectorAll("#msList .row")].map(row=>({t:row.querySelector("input[type=text]").value.trim(),done:row.querySelector("input[type=checkbox]").checked})).filter(x=>x.t)}; if(!data.title) return; if(r.id) upd("rocks",r.id,data); else add("rocks",{...data,status:"ontrack",quarter:quarterOf(today()),createdAt:todayKey()}); },
+    get=>{ const data={title:get("rTitle"),ownerId:get("rOwner"),due:get("rDue"),milestones:readMs().filter(x=>x.t)}; if(!data.title) return; if(r.id) upd("rocks",r.id,data); else add("rocks",{...data,status:"ontrack",quarter:quarterOf(today()),createdAt:todayKey()}); },
     r.id?()=>del("rocks",r.id):null);
-  const list=$("#msList"); const draw=()=>{ list.innerHTML=ms.map((x,i)=>`<div class="row"><input type="checkbox" class="chk" ${x.done?"checked":""} aria-label="Milestone done"><input type="text" value="${esc(x.t)}" placeholder="Milestone"><button type="button" class="btn ghost sm" data-i="${i}">×</button></div>`).join(""); list.querySelectorAll("button").forEach(b=>b.onclick=()=>{ sync(); ms.splice(Number(b.dataset.i),1); draw(); }); };
-  const sync=()=>{ [...list.querySelectorAll(".row")].forEach((row,i)=>{ ms[i]={t:row.querySelector("input[type=text]").value,done:row.querySelector("input[type=checkbox]").checked}; }); };
-  $("#msAdd").onclick=()=>{ sync(); ms.push({t:"",done:false}); draw(); list.querySelector(".row:last-child input[type=text]").focus(); };
+  const list=$("#msList");
+  const readMs=()=>[...list.querySelectorAll(".row")].map(row=>{ const s=row.querySelector("select").value; return {t:row.querySelector("input[type=text]").value.trim(),due:row.querySelector("input[type=date]").value,status:s,done:s==="complete"}; });
+  const draw=()=>{ list.innerHTML=(ms.length?"":"")+ms.map((x,i)=>`<div class="row ms-row"><input type="text" value="${esc(x.t)}" placeholder="Milestone" aria-label="Milestone description"><input type="date" value="${esc(x.due||"")}" aria-label="Milestone due date"><select aria-label="Milestone status">${MS_STATUS.map(([v,l])=>`<option value="${v}" ${msStatus(x)===v?"selected":""}>${l}</option>`).join("")}</select><button type="button" class="btn ghost sm" data-i="${i}" title="Remove">×</button></div>`).join(""); list.querySelectorAll("button").forEach(b=>b.onclick=()=>{ sync(); ms.splice(Number(b.dataset.i),1); draw(); }); };
+  const sync=()=>{ readMs().forEach((x,i)=>{ ms[i]=x; }); };
+  $("#msAdd").onclick=()=>{ sync(); ms.push({t:"",due:"",status:"notstarted"}); draw(); list.querySelector(".row:last-child input[type=text]").focus(); };
   draw();
 }
 function todoDialog(t,preset){
   t=t||{}; preset=preset||{};
-  dialog(t.id?"Edit to-do":"New to-do", txt("tTitle","To-do",t.title||preset.title,"One action, one owner")+ownerSel("tOwner",t.ownerId||preset.ownerId)+txt("tDue","Due",t.due||fmtKey(addDays(today(),7)),"","date"),
-    get=>{ const data={title:get("tTitle"),ownerId:get("tOwner"),due:get("tDue")}; if(!data.title) return; if(t.id) upd("todos",t.id,data); else add("todos",{...data,done:false,createdAt:todayKey()}); },
+  const statusSel=`<div class="f"><label for="tStatus">Status</label><select id="tStatus"><option value="open" ${t.done?"":"selected"}>Open</option><option value="done" ${t.done?"selected":""}>Done</option></select></div>`;
+  dialog(t.id?"Edit to-do":"New to-do", txt("tTitle","To-do",t.title||preset.title,preset.titlePh||"One action, one owner")+`<div class="frow">${ownerSel("tOwner",t.ownerId||preset.ownerId)}${txt("tDue","Due",t.due||fmtKey(addDays(today(),7)),"","date")}</div>`+statusSel+`<div class="f"><label for="tDesc">Details</label><textarea id="tDesc" placeholder="Context, agreed approach, who else is involved">${esc(t.description??preset.description??"")}</textarea></div>`,
+    get=>{ const done=get("tStatus")==="done"; const data={title:get("tTitle"),ownerId:get("tOwner"),due:get("tDue"),description:get("tDesc"),done,completedAt:done?(t.completedAt||todayKey()):null}; if(!data.title) return; if(preset.issueId) data.issueId=preset.issueId; if(t.id) upd("todos",t.id,data); else add("todos",{...data,createdAt:todayKey(),createdTs:Date.now()}); },
     t.id?()=>del("todos",t.id):null);
 }
 function issueDialog(i,preset){
   i=i||{}; preset=preset||{};
-  dialog(i.id?"Edit issue":"New issue", txt("iTitle","Issue",i.title||preset.title,"State the real issue, not the symptom")+ownerSel("iOwner",i.ownerId||preset.ownerId)+`<div class="f"><label for="iNotes">Notes</label><textarea id="iNotes">${esc(i.notes||"")}</textarea></div>`,
-    get=>{ const data={title:get("iTitle"),ownerId:get("iOwner"),notes:get("iNotes")}; if(!data.title) return; if(i.id) upd("issues",i.id,data); else add("issues",{...data,status:"open",priority:9,createdAt:todayKey()}); },
+  dialog(i.id?"Edit issue":"New issue", txt("iTitle","Issue",i.title||preset.title,"State the real issue, not the symptom")+ownerSel("iOwner",i.ownerId||preset.ownerId)+`<div class="f"><label for="iNotes">Notes</label><textarea id="iNotes">${esc(i.notes||preset.notes||"")}</textarea></div>`,
+    get=>{ const data={title:get("iTitle"),ownerId:get("iOwner"),notes:get("iNotes")}; if(!data.title) return; if(preset.metricId) data.metricId=preset.metricId; if(i.id) upd("issues",i.id,data); else add("issues",{...data,status:"open",priority:9,createdAt:todayKey()}); },
     i.id?()=>del("issues",i.id):null);
 }
 function memberDialog(m){
@@ -260,6 +354,12 @@ function memberDialog(m){
 
 // ---- actions ----
 function wireMain(m){
+  m.querySelectorAll("textarea[data-ids]").forEach(ta=>{
+    let timer=null; const field=ta.dataset.ids; const issueId=S.idsId;
+    const save=()=>{ clearTimeout(timer); timer=null; const i=S.issues.find(x=>x.id===issueId); if(!i) return; const v=ta.value; if((i[field]||"")===v) return; if(S.mtg){ S.mtg.idsTouched=S.mtg.idsTouched||{}; S.mtg.idsTouched[issueId]=true; } upd("issues",issueId,{[field]:v,[field+"At"]:todayKey()}); const s=$("#saved-"+field); if(s){ s.textContent="Saved"; setTimeout(()=>{ if(s.textContent==="Saved") s.textContent=""; },1500); } };
+    ta.addEventListener("input",()=>{ const s=$("#saved-"+field); if(s) s.textContent="…"; clearTimeout(timer); timer=setTimeout(save,900); });
+    ta.addEventListener("blur",()=>{ if(timer) save(); });
+  });
   m.querySelectorAll("input[data-metric]").forEach(inp=>{
     const save=async()=>{ const v=inp.value.trim(); const met=S.metrics.find(x=>x.id===inp.dataset.metric); if(!met) return; const old=met.values&&met.values[inp.dataset.week]; if((old??"")===v) return; const val=v===""?null:(isNaN(Number(v))?v:Number(v)); await upd("metrics",met.id,{values:{[inp.dataset.week]:val}}); };
     inp.addEventListener("change",save);
@@ -289,16 +389,25 @@ document.addEventListener("click", async e=>{
     case "editMember": return memberDialog(byId("members"));
     case "saveSettings": { const l10=SEGS.map((s,k)=>Math.max(1,Number($("#seg"+k).value)||1)); return setDoc("settings/app",{teamName:$("#setName").value.trim()||"Leadership Team",meetingDay:Number($("#setDay").value),l10}); }
     case "dropIssue": { let text=b.dataset.text; if(b.dataset.from){ const el=$("#"+b.dataset.from); text=el.value.trim(); if(!text) return; el.value=""; } return issueDialog(null,{title:text,ownerId:b.dataset.owner||""}); }
+    case "openIds": { S.idsId=id; S.view="ids"; history.replaceState(null,"","#ids"); render(); $("#main").scrollTop=0; return; }
+    case "idsTodo": { const i=byId("issues"); if(!i) return; return todoDialog(null,{issueId:i.id,ownerId:i.ownerId||"",titlePh:"The action that comes out of this IDS",description:idsContext(i)}); }
+    case "metricIssue": { const m=byId("metrics"); if(!m) return; const c=cadenceOf(m); const wk=periodKeys(c); const has=k=>m.values&&m.values[k]!=null&&m.values[k]!==""; const recent=wk.filter(has).slice(-5).map(k=>`${periodLabel(c,k)}: ${fmtVal(m,m.values[k])}`); const last=[...wk].reverse().find(k=>has(k)&&k<=lastPeriod(c)); const title=last?`${m.name}: ${fmtVal(m,m.values[last])} vs goal ${m.op} ${fmtVal(m,m.goal)} (${periodLabel(c,last)})`:`${m.name}: no number entered`; return issueDialog(null,{title,ownerId:m.ownerId||"",metricId:m.id,notes:recent.length?`Recent — ${recent.join(" · ")}`:""}); }
     case "startMtg": S.mtg={date:todayKey(),start:Date.now(),seg:0,segStart:Date.now(),solved:0,rating:null,notes:"",openTodosAtStart:openTodos().length}; startClock(); return render();
-    case "nextSeg": case "prevSeg": case "gotoSeg": { if(!S.mtg) return; const n=act==="nextSeg"?S.mtg.seg+1:act==="prevSeg"?S.mtg.seg-1:Number(v); if(n<0||n>6) return; const ta=$("#mnotes"); if(ta) S.mtg.notes=ta.value; S.mtg.seg=n; S.mtg.segStart=Date.now(); return render(); }
-    case "rate": S.mtg.rating=Number(v); { const ta=$("#mnotes"); if(ta) S.mtg.notes=ta.value; } return render();
+    case "nextSeg": case "prevSeg": case "gotoSeg": { if(!S.mtg) return; const n=act==="nextSeg"?S.mtg.seg+1:act==="prevSeg"?S.mtg.seg-1:Number(v); if(n<0||n>6) return; const ta=$("#mnotes"); if(ta) S.mtg.notes=ta.value; captureSummary(); S.mtg.seg=n; S.mtg.segStart=Date.now(); return render(); }
+    case "rate": S.mtg.rating=Number(v); { const ta=$("#mnotes"); if(ta) S.mtg.notes=ta.value; captureSummary(); if(!S.mtg.summaryEdited) S.mtg.summary=null; } return render();
+    case "regenSummary": { const ta=$("#mnotes"); if(ta) S.mtg.notes=ta.value; S.mtg.summaryEdited=false; S.mtg.summary=null; return render(); }
+    case "copySummary": { const ta=$("#msummary"); if(!ta) return; captureSummary(); try{ await navigator.clipboard.writeText(ta.value); toast("Summary copied"); }catch(_){ ta.select(); toast("Select the text and copy it"); } return; }
     case "abortMtg": S.mtg=null; stopClock(); return render();
-    case "finishMtg": { const mt=S.mtg; const ta=$("#mnotes"); const notes=ta?ta.value.trim():mt.notes; const doneToday=S.todos.filter(t=>t.done&&t.completedAt===mt.date).length; const pool=doneToday+openTodos().length; const todosDone=pool?Math.round(100*doneToday/pool):null; await add("meetings",{date:mt.date,rating:mt.rating,notes,issuesSolved:mt.solved,todosDone,minutes:Math.round((Date.now()-mt.start)/60000)}); S.mtg=null; stopClock(); toast("Meeting saved"); return render(); }
+    case "finishMtg": { const mt=S.mtg; const ta=$("#mnotes"); const notes=ta?ta.value.trim():mt.notes; mt.notes=notes; captureSummary(); if(!mt.summaryEdited) mt.summary=meetingSummary(mt); const todosDone=weekCompletion(mt.date).rate; await add("meetings",{date:mt.date,rating:mt.rating,notes,issuesSolved:mt.solved,todosDone,minutes:Math.round((Date.now()-mt.start)/60000),summary:mt.summary||""}); S.mtg=null; stopClock(); toast("Meeting saved"); return render(); }
+    case "showSummary": { const m=byId("meetings"); if(!m||!m.summary) return; const ov=document.createElement("div"); ov.className="ov"; ov.innerHTML=`<div class="dlg" style="width:min(720px,100%)"><h2>Level 10 · ${longDate(m.date)}</h2><pre class="summary">${esc(m.summary)}</pre><div class="foot"><div></div><div style="display:flex;gap:8px"><button class="btn" data-copy>Copy</button><button class="btn primary" data-close>Close</button></div></div></div>`; document.body.appendChild(ov); ov.addEventListener("click",async e=>{ if(e.target===ov||e.target.closest("[data-close]")) ov.remove(); if(e.target.closest("[data-copy]")){ try{ await navigator.clipboard.writeText(m.summary); toast("Summary copied"); }catch(_){ toast("Couldn't copy"); } } }); return; }
   }
 });
 document.addEventListener("change", e=>{
   const c=e.target.closest("[data-act=toggleTodo]"); if(c){ upd("todos",c.dataset.id,{done:c.checked,completedAt:c.checked?todayKey():null}); }
 });
+// Keep the edited summary when the Conclude view re-renders; a hand-edited one is no longer regenerated.
+function captureSummary(){ const ta=$("#msummary"); if(!ta||!S.mtg) return; if(ta.value!==(S.mtg.summary||"")){ S.mtg.summary=ta.value; S.mtg.summaryEdited=true; } }
+document.addEventListener("input",e=>{ if(e.target.id==="msummary"&&S.mtg){ S.mtg.summary=e.target.value; S.mtg.summaryEdited=true; } });
 let clockTimer=null;
 function startClock(){ stopClock(); clockTimer=setInterval(()=>{ if(!S.mtg) return stopClock(); const el=$("#clock"); if(!el) return; const durs=S.settings.l10||[5,5,5,5,5,60,5]; const left=durs[S.mtg.seg]*60-Math.floor((Date.now()-S.mtg.segStart)/1000); el.textContent=`${left<0?"-":""}${pad(Math.floor(Math.abs(left)/60))}:${pad(Math.abs(left)%60)}`; el.classList.toggle("over",left<0); },1000); }
 function stopClock(){ if(clockTimer) clearInterval(clockTimer); clockTimer=null; }
@@ -406,7 +515,10 @@ document.addEventListener("click",e=>{ const b=e.target.closest("[data-tool=expo
 document.addEventListener("change",async e=>{ if(e.target.id!=="importFile") return; const f=e.target.files&&e.target.files[0]; if(!f) return;
   let j; try{ j=JSON.parse(await f.text()); }catch(_){ return toast("That file isn't valid JSON"); }
   if(j.board&&j.board!==BOARD) return toast(`That file is for the ${BOARD_NAMES[j.board]||j.board} board. Switch boards first.`);
-  const rows=[]; COLS.forEach(c=>(j[c]||[]).forEach(it=>{ if(!it||!it.id) return; const {id,...data}=it; rows.push({board:BOARD,col:c,id:String(id),data,updated_at:new Date().toISOString()}); }));
+  // People are matched by name, so a file's "tim" and the board's existing Tim become one person.
+  const byName={}; S.members.forEach(m=>{ byName[(m.name||"").trim().toLowerCase()]=m.id; });
+  const idMap={}; (j.members||[]).forEach(m=>{ if(!m||!m.id) return; const ex=byName[(m.name||"").trim().toLowerCase()]; if(ex&&ex!==m.id) idMap[m.id]=ex; });
+  const rows=[]; COLS.forEach(c=>(j[c]||[]).forEach(it=>{ if(!it||!it.id) return; let {id,...data}=it; if(c==="members"&&idMap[id]) return; if(data.ownerId&&idMap[data.ownerId]) data={...data,ownerId:idMap[data.ownerId]}; rows.push({board:BOARD,col:c,id:String(id),data,updated_at:new Date().toISOString()}); }));
   if(j.settings) rows.push({board:BOARD,col:"settings",id:"app",data:j.settings,updated_at:new Date().toISOString()});
   if(!rows.length) return toast("Nothing to load in that file");
   for(let i=0;i<rows.length;i+=200){ const {error}=await sb.from("items").upsert(rows.slice(i,i+200)); if(error){ console.warn(error); return toast("Loading stopped part way; try again"); } }
