@@ -260,6 +260,23 @@ function meetingSummary(mt){
   return L.join("\n");
 }
 
+// Scorecard as shown inside the Level 10: the reporting period (last week / month / quarter) outlined and
+// editable, the periods before it for context, on/off at a glance, and one click to raise an issue.
+function meetingScorecard(){
+  const n={weekly:5,monthly:4,quarterly:4};
+  return CADENCES.map(([c,label])=>{
+    const ms=[...S.metrics].filter(m=>cadenceOf(m)===c).sort((a,b)=>(a.order??0)-(b.order??0)); if(!ms.length) return "";
+    const rep=lastPeriod(c); const all=periodKeys(c); const upto=all.filter(k=>k<=rep); const cols=upto.slice(-n[c]);
+    const on=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===true).length, off=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===false).length, blank=ms.length-on-off;
+    const rows=ms.map(m=>{ const v=m.values&&m.values[rep]; const h=metricHit(m,v);
+      return `<tr><td><div class="mname"><span>${esc(m.name)}</span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td><td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
+      ${cols.map(k=>{ const x=m.values&&m.values[k]; const hh=metricHit(m,x); const cls=`v ${hh===true?"good":hh===false?"bad":""} ${k===rep?"cur":""}`; return k===rep&&S.canWrite!==false?`<td class="${cls}"><input type="text" inputmode="decimal" data-metric="${m.id}" data-week="${k}" value="${esc(x??"")}" aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`:`<td class="${cls} num" style="padding:8px 6px;text-align:center">${esc(fmtVal(m,x))}</td>`; }).join("")}
+      <td class="hit">${h===true?`<span class="pill good">On</span>`:h===false?`<span class="pill bad">Off</span>`:`<span class="pill">—</span>`}</td><td class="hit"><button class="btn ${h===false?"":"ghost "}sm" data-act="metricIssue" data-id="${m.id}">Issue</button></td></tr>`; }).join("");
+    return `<div class="sub-h" style="padding:0 14px"><h3>${label} · ${periodLabel(c,rep)}</h3><span class="m" style="display:flex;gap:10px;font-size:12px;color:var(--muted)"><span class="pill good">${on} on</span><span class="pill bad">${off} off</span>${blank?`<span class="pill">${blank} blank</span>`:""}</span></div>
+    <div class="scroll" style="border-left:0;border-right:0;border-radius:0;box-shadow:none"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${cols.map(k=>`<th class="${k===rep?"cur":""}">${periodLabel(c,k)}</th>`).join("")}<th></th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }).join("")+`<p style="color:var(--muted);font-size:12px;padding:8px 14px">Report numbers only; type a missing number straight into the outlined column. Anything that needs discussion becomes an issue.</p>`;
+}
+
 // Level 10 meeting
 function vMeeting(){
   const mt=S.mtg; const durs=S.settings.l10||[5,5,5,5,5,60,5];
@@ -278,7 +295,7 @@ function vMeeting(){
   let body="";
   if(i===0) body=`<p>Go around the room. Each person shares one personal and one business best from the last seven days. No discussion.</p>`;
   if(i===1){ const l=S.rocks.filter(r=>r.status!=="done").sort((a,b)=>ownerOrder(a.ownerId||"",b.ownerId||"")||(a.due||"").localeCompare(b.due||"")); body=l.length?`<ul class="list">${l.map(r=>rockRow(r).replace("</li>",`${r.status==="offtrack"?`<button class="btn sm" data-act="dropIssue" data-text="${esc("Rock off track: "+r.title)}" data-owner="${r.ownerId||""}">Drop to issues</button>`:""}</li>`)).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">On track or off track only. Off-track rocks drop to the issues list.</p>`:emptyState("No rocks","Set them on the Rocks page."); }
-  if(i===2){ const rows=[...S.metrics].sort((a,b)=>(cadenceOf(a)===cadenceOf(b)?0:cadenceOf(a)==="weekly"?-1:cadenceOf(b)==="weekly"?1:cadenceOf(a)==="monthly"?-1:1)||(a.order??0)-(b.order??0)); body=rows.length?`<ul class="list">${rows.map(m=>{ const c=cadenceOf(m); const v=lastVal(m); const h=metricHit(m,v); return `<li><div class="grow"><div class="t">${esc(m.name)}</div><div class="m"><span>${esc(memberShort(m.ownerId))}</span><span class="num">${v==null?"no number":fmtVal(m,v)+" vs "+m.op+" "+fmtVal(m,m.goal)}</span><span>${periodLabel(c,lastPeriod(c))}${c!=="weekly"?" · "+c:""}</span></div></div>${h===true?`<span class="pill good">On</span>`:h===false?`<span class="pill bad">Off</span>`:`<span class="pill">—</span>`}<button class="btn ${h===false?"":"ghost "}sm" data-act="metricIssue" data-id="${m.id}">Make it an issue</button></li>`; }).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Report numbers only. Anything that needs discussion drops to the issues list.</p>`:emptyState("No measurables","Add them on the Scorecard page."); }
+  if(i===2){ body=S.metrics.length?meetingScorecard():emptyState("No measurables","Add them on the Scorecard page."); }
   if(i===3) body=`<p>Customer and employee headlines: good news and bad news in a sentence each. Anything that needs discussion drops to the issues list.</p><div class="f"><label for="hl">Headline</label><div style="display:flex;gap:8px"><input type="text" id="hl" placeholder="e.g. ECOS executive presentation went well"><button class="btn" data-act="dropIssue" data-from="hl">Drop to issues</button></div></div>`;
   if(i===4){ const cut=fmtKey(addDays(today(),-7)); const l=S.todos.filter(t=>!t.done||(t.completedAt&&t.completedAt>cut)).sort((a,b)=>(a.done?1:0)-(b.done?1:0)||(a.due||"9").localeCompare(b.due||"9")); body=`<div style="padding:12px 14px 0">${completionTile()||`<p class="eyebrow">No to-dos due yet</p>`}</div>`+(l.length?`<ul class="list">${l.map(todoRow).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Done or not done. Anything completed during the week already counts; tick off the rest here. Not done twice becomes an issue.</p>`:emptyState("No to-dos","Nothing to review.")); }
   if(i===5){ const l=sortIssues(openIssues()); body=`<div style="padding:10px 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="eyebrow">Solved this meeting: ${mt.solved}</span><button class="btn sm" data-act="addIssue">+ Issue</button><button class="btn sm" data-act="addTodo">+ To-do</button></div>`+(l.length?`<ul class="list">${l.map(x=>issueRow(x,false)).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Open an issue's IDS page to work it: identify, discuss, solve, then turn the solution into to-dos.</p>`:emptyState("Issues list is clear","Add one above or move on to conclude.")); }
