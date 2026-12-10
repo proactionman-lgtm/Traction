@@ -143,7 +143,7 @@ function spark(m,wk){
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${gl}<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.5"/><circle cx="${x(lastI).toFixed(1)}" cy="${y(vals[lastI]).toFixed(1)}" r="2.2" fill="var(--accent)"/></svg>`;
 }
 function vScorecard(){
-  const head=`<div class="head"><div><div class="eyebrow">Measurables · weekly, monthly, quarterly</div><h1>Scorecard</h1><p>Enter the number in the column for its period. Green hits the goal, red misses it. Weekly columns are labeled by the Monday they start; monthly and quarterly ones by the period they close.</p></div><div class="actions">${addBtn("addMetric","Measurable")}</div></div>`;
+  const head=`<div class="head"><div><div class="eyebrow">Measurables · weekly, monthly, quarterly</div><h1>Scorecard</h1><p>Enter the number in the column for its period. Green hits the goal, red misses it. Weekly columns are labeled by the Monday they start; monthly and quarterly ones by the period they close.</p></div><div class="actions">${BOARD==="leadership"?`<a class="btn" href="https://claude.ai/artifact/LJXsXZW1EMpo41sjfR2oWZ" target="_blank" rel="noopener">Leadership Scorecard</a>`:""}${addBtn("addMetric","Measurable")}</div></div>`;
   if(!S.metrics.length) return head+`<div class="card">${emptyState("No measurables yet","Add 5 to 15 numbers the team looks at every week: leads, proposals, revenue, on-time delivery, cash.",addBtn("addMetric","Add the first measurable"))}</div>`;
   const tables=CADENCES.map(([c,label])=>{
     const ms=[...S.metrics].filter(m=>cadenceOf(m)===c).sort((a,b)=>(a.order??0)-(b.order??0)); if(!ms.length) return "";
