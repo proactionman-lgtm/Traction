@@ -296,7 +296,7 @@ function vMeeting(){
   if(i===0) body=`<p>Go around the room. Each person shares one personal and one business best from the last seven days. No discussion.</p>`;
   if(i===1){ const l=S.rocks.filter(r=>r.status!=="done").sort((a,b)=>ownerOrder(a.ownerId||"",b.ownerId||"")||(a.due||"").localeCompare(b.due||"")); body=l.length?`<ul class="list">${l.map(r=>rockRow(r).replace("</li>",`${r.status==="offtrack"?`<button class="btn sm" data-act="dropIssue" data-text="${esc("Rock off track: "+r.title)}" data-owner="${r.ownerId||""}">Drop to issues</button>`:""}</li>`)).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">On track or off track only. Off-track rocks drop to the issues list.</p>`:emptyState("No rocks","Set them on the Rocks page."); }
   if(i===2){ body=S.metrics.length?meetingScorecard():emptyState("No measurables","Add them on the Scorecard page."); }
-  if(i===3) body=`<p>Customer and employee headlines: good news and bad news in a sentence each. Anything that needs discussion drops to the issues list.</p><div class="f"><label for="hl">Headline</label><div style="display:flex;gap:8px"><input type="text" id="hl" placeholder="e.g. ECOS executive presentation went well"><button class="btn" data-act="dropIssue" data-from="hl">Drop to issues</button></div></div>`;
+  if(i===3) body=`<p>Customer and employee headlines: good news and bad news in a sentence each. Anything that needs discussion drops to the issues list.</p><div class="f"><label for="hl">Headline</label><div style="display:flex;gap:8px"><input type="text" id="hl" placeholder="e.g. ECOS executive presentation went well"><button class="btn primary" data-act="saveHeadline" data-from="hl">Save headline</button><button class="btn" data-act="dropIssue" data-from="hl">Drop to issues</button></div></div>`+headlineList(mt.date);
   if(i===4){ const cut=fmtKey(addDays(today(),-7)); const l=S.todos.filter(t=>!t.done||(t.completedAt&&t.completedAt>cut)).sort((a,b)=>(a.done?1:0)-(b.done?1:0)||(a.due||"9").localeCompare(b.due||"9")); body=`<div style="padding:12px 14px 0">${completionTile()||`<p class="eyebrow">No to-dos due yet</p>`}</div>`+(l.length?`<ul class="list">${l.map(todoRow).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Done or not done. Anything completed during the week already counts; tick off the rest here. Not done twice becomes an issue.</p>`:emptyState("No to-dos","Nothing to review.")); }
   if(i===5){ const l=sortIssues(openIssues()); body=`<div style="padding:10px 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="eyebrow">Solved this meeting: ${mt.solved}</span><button class="btn sm" data-act="addIssue">+ Issue</button><button class="btn sm" data-act="addTodo">+ To-do</button></div>`+(l.length?`<ul class="list">${l.map(x=>issueRow(x,false)).join("")}</ul><p style="color:var(--muted);font-size:12px;padding:8px 14px">Open an issue's IDS page to work it: identify, discuss, solve, then turn the solution into to-dos.</p>`:emptyState("Issues list is clear","Add one above or move on to conclude.")); }
   if(i===6){ const td=openTodos(); if(!mt.summaryEdited) mt.summary=meetingSummary(mt); body=`<div class="body"><p>Recap new to-dos (${td.length} open), agree the cascading messages, then everyone rates the meeting 1 to 10.</p>
@@ -304,7 +304,7 @@ function vMeeting(){
     <div class="f"><label for="mnotes">Cascading messages / notes</label><textarea id="mnotes">${esc(mt.notes||"")}</textarea></div>
     <div class="f"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><label for="msummary">Meeting summary</label><span class="actions"><button type="button" class="btn ghost sm" data-act="regenSummary">Regenerate</button><button type="button" class="btn sm" data-act="copySummary">Copy</button></span></div><textarea id="msummary" class="summary" spellcheck="false">${esc(mt.summary||"")}</textarea><p class="hint">Built from this week's to-dos, the IDS notes and what's still open. Edit anything before saving; it's kept with the meeting.</p></div>
     ${S.canWrite===false?"":`<button class="btn primary" data-act="finishMtg">Save and end meeting</button>`}</div>`; }
-  return `<div class="head"><div><div class="eyebrow">Level 10 · ${longDate(mt.date)}</div><h1>${SEGS[i]}</h1></div><div class="timer"><div class="clock ${left<0?"over":""}" id="clock">${clock}</div><div class="tot">${durs[i]} min segment · ${pad(Math.floor(totalEl/60))}:${pad(totalEl%60)} total of ${total}</div><button class="btn" data-act="prevSeg" ${i===0?"disabled":""}>Back</button>${i<6?`<button class="btn primary" data-act="nextSeg">Next: ${SEGS[i+1]}</button>`:""}<button class="btn ghost" data-act="abortMtg">Discard</button></div></div>
+  return `<div class="head"><div><div class="eyebrow">Level 10 · ${longDate(mt.date)}</div><h1>${SEGS[i]}</h1></div><div class="timer"><div class="clock ${left<0?"over":""}" id="clock">${clock}</div><div class="tot">${durs[i]} min segment · ${pad(Math.floor(totalEl/60))}:${pad(totalEl%60)} total of ${total}</div><button class="btn" data-act="prevSeg" ${i===0?"disabled":""}>Back</button>${i<6?`<button class="btn primary" data-act="nextSeg">Next: ${SEGS[i+1]}</button>`:""}<button class="btn ghost" data-act="abortMtg">Discard</button><div class="mtg-add" style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-basis:100%;justify-content:flex-end"><span class="eyebrow">Add</span><button class="btn sm" data-act="addRock">+ Rock</button><button class="btn sm" data-act="addIssue">+ Issue</button><button class="btn sm" data-act="addHeadline">+ Headline</button></div></div></div>
   <div class="agenda"><div class="steps">${SEGS.map((s,k)=>`<button class="step ${k===i?"on":k<i?"past":""}" data-act="gotoSeg" data-v="${k}"><span class="n">${k+1}</span><span class="l">${s}</span><span class="min">${durs[k]}m</span></button>`).join("")}</div><div class="card">${body}</div></div>`;
 }
 
@@ -358,6 +358,14 @@ function todoDialog(t,preset){
     get=>{ const done=get("tStatus")==="done"; const data={title:get("tTitle"),ownerId:get("tOwner"),due:get("tDue"),description:get("tDesc"),done,completedAt:done?(t.completedAt||todayKey()):null}; if(!data.title) return; if(preset.issueId) data.issueId=preset.issueId; if(t.id) upd("todos",t.id,data); else add("todos",{...data,createdAt:todayKey(),createdTs:Date.now()}); },
     t.id?()=>del("todos",t.id):null);
 }
+function mtgHeadlines(date){ return S.headlines.filter(h=>h.date===date).sort((a,b)=>(a.createdTs||0)-(b.createdTs||0)); }
+function headlineList(date){ const l=mtgHeadlines(date); return l.length?`<ul class="list">${l.map(h=>`<li><div style="flex:1"><b>${esc(h.kind==="employee"?"Employee":"Customer")}</b> · ${esc(h.title)}<div class="mown">${esc(memberName(h.ownerId)||"")}</div></div><button class="btn ghost sm" data-act="dropIssue" data-text="${esc(h.title)}" data-owner="${h.ownerId||""}">Drop to issues</button><button class="btn ghost sm" data-act="editHeadline" data-id="${h.id}">Edit</button></li>`).join("")}</ul>`:`<p style="color:var(--muted);font-size:12px;padding:8px 14px">No headlines saved for this meeting yet.</p>`; }
+function headlineDialog(h,preset){
+  h=h||{}; preset=preset||{}; const kind=h.kind||"customer";
+  dialog(h.id?"Edit headline":"New headline", txt("hTitle","Headline",h.title||preset.title,"Good or bad news, one sentence")+`<div class="frow">${ownerSel("hOwner",h.ownerId)}<div class="f"><label for="hKind">Type</label><select id="hKind"><option value="customer" ${kind==="customer"?"selected":""}>Customer</option><option value="employee" ${kind==="employee"?"selected":""}>Employee</option></select></div></div>`,
+    get=>{ const data={title:get("hTitle"),ownerId:get("hOwner"),kind:get("hKind")}; if(!data.title) return; if(h.id) upd("headlines",h.id,data); else add("headlines",{...data,date:(S.mtg&&S.mtg.date)||todayKey(),createdTs:Date.now()}); },
+    h.id?()=>del("headlines",h.id):null);
+}
 function issueDialog(i,preset){
   i=i||{}; preset=preset||{};
   dialog(i.id?"Edit issue":"New issue", txt("iTitle","Issue",i.title||preset.title,"State the real issue, not the symptom")+ownerSel("iOwner",i.ownerId||preset.ownerId)+`<div class="f"><label for="iNotes">Notes</label><textarea id="iNotes">${esc(i.notes||preset.notes||"")}</textarea></div>`,
@@ -399,6 +407,9 @@ document.addEventListener("click", async e=>{
     case "editTodo": return todoDialog(byId("todos"));
     case "todoFilter": S.showDoneTodos=v==="done"; return render();
     case "addIssue": return issueDialog();
+    case "addHeadline": return headlineDialog();
+    case "editHeadline": return headlineDialog(S.headlines.find(x=>x.id===b.dataset.id));
+    case "saveHeadline": { const el=$("#"+b.dataset.from); const text=el?el.value.trim():""; if(!text) return headlineDialog(); el.value=""; return headlineDialog(null,{title:text}); }
     case "editIssue": return issueDialog(byId("issues"));
     case "issueFilter": S.showSolvedIssues=v==="solved"; return render();
     case "issuePrio": { const i=byId("issues"); const p=Number(v); const np=i.priority===p?9:p; if(np<4){ const other=S.issues.find(x=>x.id!==id&&x.priority===np&&x.status!=="solved"); if(other) await upd("issues",other.id,{priority:9}); } return upd("issues",id,{priority:np}); }
@@ -434,7 +445,7 @@ function toast(t){ const d=document.createElement("div"); d.className="toast"; d
 
 
 // ---- data (Supabase) ----
-const COLS=["members","metrics","rocks","todos","issues","meetings"];
+const COLS=["members","metrics","rocks","todos","issues","meetings","headlines"];
 const CFG={...(window.TRACTION_CONFIG||{})}; if(typeof CFG.url==="string") CFG.url=CFG.url.trim().replace(/\/(rest|auth)\/v1\/?$/,"").replace(/\/+$/,""); if(typeof CFG.anonKey==="string") CFG.anonKey=CFG.anonKey.trim();
 const BOARD_NAMES={leadership:"Leadership L10",sales:"Sales L10"};
 const DEFAULTS={leadership:{teamName:"Leadership Team",meetingDay:4,l10:[5,5,5,5,5,60,5]},sales:{teamName:"Sales Team",meetingDay:2,l10:[5,5,5,5,5,30,5]}};
