@@ -54,6 +54,9 @@ const periodLabel = (cadence,k) => { const d=parseKey(k); if(cadence==="weekly")
   return cadence==="monthly"?`${MON[c.getMonth()]} ${String(c.getFullYear()).slice(2)}`:`Q${Math.floor(c.getMonth()/3)+1} ${String(c.getFullYear()).slice(2)}`; };
 // The period the team reports on in this week's meeting: last week, last month, or last quarter.
 const lastPeriod = cadence => { const t=today(); if(cadence==="monthly"){ const d=new Date(t.getFullYear(),t.getMonth()-1,1); return monthEndKey(d.getFullYear(),d.getMonth()); } if(cadence==="quarterly"){ const qi=t.getFullYear()*4+Math.floor(t.getMonth()/3)-1; return quarterEndKey(Math.floor(qi/4),qi%4); } return weeks()[11]; };
+// The period still in progress: this week or this month. The Sales board shows it, uncolored, as progress to date.
+const showsToDate = c => BOARD==="sales" && c!=="quarterly";
+const currentPeriod = c => periodKeys(c).slice(-1)[0];
 const lastVal = m => { const v=m.values&&m.values[lastPeriod(cadenceOf(m))]; return v==null||v===""?null:v; };
 // To-do completion for the 7 days ending on asOf: everything completed in that window counts,
 // whether it was ticked off in the meeting or during the week; open to-dos already due count as misses.
@@ -147,16 +150,16 @@ function vScorecard(){
   if(!S.metrics.length) return head+`<div class="card">${emptyState("No measurables yet","Add 5 to 15 numbers the team looks at every week: leads, proposals, revenue, on-time delivery, cash.",addBtn("addMetric","Add the first measurable"))}</div>`;
   const tables=CADENCES.map(([c,label])=>{
     const ms=[...S.metrics].filter(m=>cadenceOf(m)===c).sort((a,b)=>(a.order??0)-(b.order??0)); if(!ms.length) return "";
-    const wk=periodKeys(c); const cur=c==="weekly"?wk[12]:lastPeriod(c);
+    const wk=periodKeys(c); const cur=c==="weekly"&&!showsToDate(c)?wk[12]:lastPeriod(c); const live=showsToDate(c)?currentPeriod(c):null; const done=wk.filter(k=>k!==live);
     const rows=ms.map(m=>{
-      const hits=wk.filter(k=>metricHit(m,m.values&&m.values[k])===true).length; const scored=wk.filter(k=>metricHit(m,m.values&&m.values[k])!=null).length;
+      const hits=done.filter(k=>metricHit(m,m.values&&m.values[k])===true).length; const scored=done.filter(k=>metricHit(m,m.values&&m.values[k])!=null).length;
       return `<tr><td><div class="mname"><span>${esc(m.name)}</span><span style="display:flex;gap:2px"><button class="btn ghost sm" data-act="metricIssue" data-id="${m.id}" title="Raise this measurable as an issue">Issue</button><button class="btn ghost sm" data-act="editMetric" data-id="${m.id}" title="Edit">Edit</button></span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td>
       <td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
-      ${wk.map(k=>{ const v=m.values&&m.values[k]; const h=metricHit(m,v); return `<td class="v ${h===true?"good":h===false?"bad":""} ${k===cur?"cur":""}"><input type="text" inputmode="decimal" id="sc-${m.id}-${k}" data-metric="${m.id}" data-week="${k}" value="${esc(v??"")}" ${S.canWrite===false?"readonly":""} aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`; }).join("")}
-      <td class="spark">${spark(m,wk)}</td><td class="hit">${scored?`${hits}/${scored}`:"—"}</td></tr>`; }).join("");
-    return `<div class="sub-h"><h3>${label}</h3><span class="pill">${ms.length}</span></div><div class="scroll"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${wk.map(k=>`<th class="${k===cur?"cur":""}">${periodLabel(c,k)}</th>`).join("")}<th>Trend</th><th>Hit</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      ${wk.map(k=>{ const v=m.values&&m.values[k]; const h=k===live?null:metricHit(m,v); return `<td class="v ${h===true?"good":h===false?"bad":""} ${k===cur?"cur":""} ${k===live?"live":""}"><input type="text" inputmode="decimal" id="sc-${m.id}-${k}" data-metric="${m.id}" data-week="${k}" value="${esc(v??"")}" ${S.canWrite===false?"readonly":""} aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`; }).join("")}
+      <td class="spark">${spark(m,done)}</td><td class="hit">${scored?`${hits}/${scored}`:"—"}</td></tr>`; }).join("");
+    return `<div class="sub-h"><h3>${label}</h3><span class="pill">${ms.length}</span></div><div class="scroll"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${wk.map(k=>`<th class="${k===cur?"cur":""}">${periodLabel(c,k)}${k===live?`<div class="td">to date</div>`:""}</th>`).join("")}<th>Trend</th><th>Hit</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }).join("");
-  return head+tables+`<p style="color:var(--muted);font-size:12px;margin-top:8px">Scroll sideways for earlier periods. The outlined column is the one to fill in before the Level 10: last week, last month, or last quarter.</p>`;
+  return head+tables+`<p style="color:var(--muted);font-size:12px;margin-top:8px">Scroll sideways for earlier periods. The outlined column is the one to fill in before the Level 10: last week, last month, or last quarter.${BOARD==="sales"?" The \"to date\" column is the week or month in progress; it is not scored until the period closes.":""}</p>`;
 }
 
 // Rocks
@@ -266,14 +269,14 @@ function meetingScorecard(){
   const n={weekly:5,monthly:4,quarterly:4};
   return CADENCES.map(([c,label])=>{
     const ms=[...S.metrics].filter(m=>cadenceOf(m)===c).sort((a,b)=>(a.order??0)-(b.order??0)); if(!ms.length) return "";
-    const rep=lastPeriod(c); const all=periodKeys(c); const upto=all.filter(k=>k<=rep); const cols=upto.slice(-n[c]);
+    const rep=lastPeriod(c); const all=periodKeys(c); const upto=all.filter(k=>k<=rep); const live=showsToDate(c)?currentPeriod(c):null; const cols=upto.slice(-n[c]).concat(live?[live]:[]);
     const on=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===true).length, off=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===false).length, blank=ms.length-on-off;
     const rows=ms.map(m=>{ const v=m.values&&m.values[rep]; const h=metricHit(m,v);
       return `<tr><td><div class="mname"><span>${esc(m.name)}</span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td><td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
-      ${cols.map(k=>{ const x=m.values&&m.values[k]; const hh=metricHit(m,x); const cls=`v ${hh===true?"good":hh===false?"bad":""} ${k===rep?"cur":""}`; return k===rep&&S.canWrite!==false?`<td class="${cls}"><input type="text" inputmode="decimal" data-metric="${m.id}" data-week="${k}" value="${esc(x??"")}" aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`:`<td class="${cls} num" style="padding:8px 6px;text-align:center">${esc(fmtVal(m,x))}</td>`; }).join("")}
+      ${cols.map(k=>{ const x=m.values&&m.values[k]; const hh=k===live?null:metricHit(m,x); const cls=`v ${hh===true?"good":hh===false?"bad":""} ${k===rep?"cur":""} ${k===live?"live":""}`; return (k===rep||k===live)&&S.canWrite!==false?`<td class="${cls}"><input type="text" inputmode="decimal" data-metric="${m.id}" data-week="${k}" value="${esc(x??"")}" aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`:`<td class="${cls} num" style="padding:8px 6px;text-align:center">${esc(fmtVal(m,x))}</td>`; }).join("")}
       <td class="hit">${h===true?`<span class="pill good">On</span>`:h===false?`<span class="pill bad">Off</span>`:`<span class="pill">—</span>`}</td><td class="hit"><button class="btn ${h===false?"":"ghost "}sm" data-act="metricIssue" data-id="${m.id}">Issue</button></td></tr>`; }).join("");
     return `<div class="sub-h" style="padding:0 14px"><h3>${label} · ${periodLabel(c,rep)}</h3><span class="m" style="display:flex;gap:10px;font-size:12px;color:var(--muted)"><span class="pill good">${on} on</span><span class="pill bad">${off} off</span>${blank?`<span class="pill">${blank} blank</span>`:""}</span></div>
-    <div class="scroll" style="border-left:0;border-right:0;border-radius:0;box-shadow:none"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${cols.map(k=>`<th class="${k===rep?"cur":""}">${periodLabel(c,k)}</th>`).join("")}<th></th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    <div class="scroll" style="border-left:0;border-right:0;border-radius:0;box-shadow:none"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${cols.map(k=>`<th class="${k===rep?"cur":""}">${periodLabel(c,k)}${k===live?`<div class="td">to date</div>`:""}</th>`).join("")}<th></th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }).join("")+`<p style="color:var(--muted);font-size:12px;padding:8px 14px">Report numbers only; type a missing number straight into the outlined column. Anything that needs discussion becomes an issue.</p>`;
 }
 
