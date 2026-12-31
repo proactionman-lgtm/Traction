@@ -68,7 +68,12 @@ const weekCompletion = asOf => {
   const pool = done.length+missed.length;
   return {done:done.length, missed:missed.length, rate:pool?Math.round(100*done.length/pool):null};
 };
-const fmtVal = (m,v) => { if(v==null||v==="") return ""; const n=Number(v); if(isNaN(n)) return v; return m.unit==="$" ? "$"+n.toLocaleString() : m.unit==="%" ? n+"%" : n.toLocaleString(); };
+const USD = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",minimumFractionDigits:0,maximumFractionDigits:0});
+const fmtVal = (m,v) => { if(v==null||v==="") return ""; const n=Number(v); if(isNaN(n)) return v; return m.unit==="$" ? USD.format(Math.round(n)) : m.unit==="%" ? n+"%" : n.toLocaleString(); };
+// What a score cell shows: dollar measurables as whole-dollar currency, everything else as stored.
+const inVal = (m,v) => v==null||v==="" ? "" : (m.unit==="$"&&!isNaN(Number(v)) ? fmtVal(m,v) : String(v));
+// Reads a typed number back, ignoring $ signs and thousands separators.
+const parseIn = (m,t) => { const raw=String(t).trim(); if(raw==="") return null; const c=raw.replace(/[$,\s]/g,""); return c!==""&&!isNaN(Number(c)) ? (m.unit==="$"?Math.round(Number(c)):Number(c)) : raw; };
 
 // ---- rendering ----
 let renderQueued=false;
@@ -156,7 +161,7 @@ function vScorecard(){
       const hits=done.filter(k=>metricHit(m,m.values&&m.values[k])===true).length; const scored=done.filter(k=>metricHit(m,m.values&&m.values[k])!=null).length;
       return `<tr><td><div class="mname"><span class="mn">${esc(m.name)}${infoBtn(m)}</span><span style="display:flex;gap:2px"><button class="btn ghost sm" data-act="metricIssue" data-id="${m.id}" title="Raise this measurable as an issue">Issue</button><button class="btn ghost sm" data-act="editMetric" data-id="${m.id}" title="Edit">Edit</button></span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td>
       <td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
-      ${wk.map(k=>{ const v=m.values&&m.values[k]; const h=k===live?null:metricHit(m,v); return `<td class="v ${h===true?"good":h===false?"bad":""} ${k===cur?"cur":""} ${k===live?"live":""}"><input type="text" inputmode="decimal" id="sc-${m.id}-${k}" data-metric="${m.id}" data-week="${k}" value="${esc(v??"")}" ${S.canWrite===false?"readonly":""} aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`; }).join("")}
+      ${wk.map(k=>{ const v=m.values&&m.values[k]; const h=k===live?null:metricHit(m,v); return `<td class="v ${h===true?"good":h===false?"bad":""} ${k===cur?"cur":""} ${k===live?"live":""}"><input type="text" inputmode="decimal" id="sc-${m.id}-${k}" data-metric="${m.id}" data-week="${k}" value="${esc(inVal(m,v))}" ${S.canWrite===false?"readonly":""} aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`; }).join("")}
       <td class="spark">${spark(m,done)}</td><td class="hit">${scored?`${hits}/${scored}`:"—"}</td></tr>`; }).join("");
     return `<div class="sub-h"><h3>${label}</h3><span class="pill">${ms.length}</span></div><div class="scroll"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${wk.map(k=>`<th class="${k===cur?"cur":""}">${periodLabel(c,k)}${k===live?`<div class="td">to date</div>`:""}</th>`).join("")}<th>Trend</th><th>Hit</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }).join("");
@@ -274,7 +279,7 @@ function meetingScorecard(){
     const on=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===true).length, off=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===false).length, blank=ms.length-on-off;
     const rows=ms.map(m=>{ const v=m.values&&m.values[rep]; const h=metricHit(m,v);
       return `<tr><td><div class="mname"><span class="mn">${esc(m.name)}${infoBtn(m)}</span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td><td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
-      ${cols.map(k=>{ const x=m.values&&m.values[k]; const hh=k===live?null:metricHit(m,x); const cls=`v ${hh===true?"good":hh===false?"bad":""} ${k===rep?"cur":""} ${k===live?"live":""}`; return (k===rep||k===live)&&S.canWrite!==false?`<td class="${cls}"><input type="text" inputmode="decimal" data-metric="${m.id}" data-week="${k}" value="${esc(x??"")}" aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`:`<td class="${cls} num" style="padding:8px 6px;text-align:center">${esc(fmtVal(m,x))}</td>`; }).join("")}
+      ${cols.map(k=>{ const x=m.values&&m.values[k]; const hh=k===live?null:metricHit(m,x); const cls=`v ${hh===true?"good":hh===false?"bad":""} ${k===rep?"cur":""} ${k===live?"live":""}`; return (k===rep||k===live)&&S.canWrite!==false?`<td class="${cls}"><input type="text" inputmode="decimal" data-metric="${m.id}" data-week="${k}" value="${esc(inVal(m,x))}" aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`:`<td class="${cls} num" style="padding:8px 6px;text-align:center">${esc(fmtVal(m,x))}</td>`; }).join("")}
       <td class="hit">${h===true?`<span class="pill good">On</span>`:h===false?`<span class="pill bad">Off</span>`:`<span class="pill">—</span>`}</td><td class="hit"><button class="btn ${h===false?"":"ghost "}sm" data-act="metricIssue" data-id="${m.id}">Issue</button></td></tr>`; }).join("");
     return `<div class="sub-h" style="padding:0 14px"><h3>${label} · ${periodLabel(c,rep)}</h3><span class="m" style="display:flex;gap:10px;font-size:12px;color:var(--muted)"><span class="pill good">${on} on</span><span class="pill bad">${off} off</span>${blank?`<span class="pill">${blank} blank</span>`:""}</span></div>
     <div class="scroll" style="border-left:0;border-right:0;border-radius:0;box-shadow:none"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${cols.map(k=>`<th class="${k===rep?"cur":""}">${periodLabel(c,k)}${k===live?`<div class="td">to date</div>`:""}</th>`).join("")}<th></th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -409,7 +414,7 @@ function wireMain(m){
     ta.addEventListener("blur",()=>{ if(timer) save(); });
   });
   m.querySelectorAll("input[data-metric]").forEach(inp=>{
-    const save=async()=>{ const v=inp.value.trim(); const met=S.metrics.find(x=>x.id===inp.dataset.metric); if(!met) return; const old=met.values&&met.values[inp.dataset.week]; if((old??"")===v) return; const val=v===""?null:(isNaN(Number(v))?v:Number(v)); await upd("metrics",met.id,{values:{[inp.dataset.week]:val}}); };
+    const save=async()=>{ const v=inp.value.trim(); const met=S.metrics.find(x=>x.id===inp.dataset.metric); if(!met) return; const old=met.values&&met.values[inp.dataset.week]; if(inVal(met,old)===v) return; const val=parseIn(met,v); if((old??null)===val) return; await upd("metrics",met.id,{values:{[inp.dataset.week]:val}}); };
     inp.addEventListener("change",save);
     inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); inp.blur(); } if(e.key==="ArrowRight"||e.key==="ArrowLeft"){ const td=inp.closest("td"); const n=e.key==="ArrowRight"?td.nextElementSibling:td.previousElementSibling; const ni=n&&n.querySelector("input"); if(ni){ e.preventDefault(); ni.focus(); ni.select(); } } });
   });
