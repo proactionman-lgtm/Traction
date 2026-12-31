@@ -54,9 +54,10 @@ const periodLabel = (cadence,k) => { const d=parseKey(k); if(cadence==="weekly")
   return cadence==="monthly"?`${MON[c.getMonth()]} ${String(c.getFullYear()).slice(2)}`:`Q${Math.floor(c.getMonth()/3)+1} ${String(c.getFullYear()).slice(2)}`; };
 // The period the team reports on in this week's meeting: last week, last month, or last quarter.
 const lastPeriod = cadence => { const t=today(); if(cadence==="monthly"){ const d=new Date(t.getFullYear(),t.getMonth()-1,1); return monthEndKey(d.getFullYear(),d.getMonth()); } if(cadence==="quarterly"){ const qi=t.getFullYear()*4+Math.floor(t.getMonth()/3)-1; return quarterEndKey(Math.floor(qi/4),qi%4); } return weeks()[11]; };
-// The period still in progress: this week or this month. The Sales board shows it, uncolored, as progress to date.
-const showsToDate = c => BOARD==="sales" && c!=="quarterly";
+// The period still in progress: this week, month or quarter. Every board shows it, uncolored, as progress to date.
+const showsToDate = c => true;
 const currentPeriod = c => periodKeys(c).slice(-1)[0];
+const infoBtn = m => `<button type="button" class="btn ghost sm info-btn" data-act="metricInfo" data-id="${m.id}" title="What this measures and how it is collected" aria-label="Definition of ${esc(m.name)}">i</button>`;
 const lastVal = m => { const v=m.values&&m.values[lastPeriod(cadenceOf(m))]; return v==null||v===""?null:v; };
 // To-do completion for the 7 days ending on asOf: everything completed in that window counts,
 // whether it was ticked off in the meeting or during the week; open to-dos already due count as misses.
@@ -153,13 +154,13 @@ function vScorecard(){
     const wk=periodKeys(c); const cur=c==="weekly"&&!showsToDate(c)?wk[12]:lastPeriod(c); const live=showsToDate(c)?currentPeriod(c):null; const done=wk.filter(k=>k!==live);
     const rows=ms.map(m=>{
       const hits=done.filter(k=>metricHit(m,m.values&&m.values[k])===true).length; const scored=done.filter(k=>metricHit(m,m.values&&m.values[k])!=null).length;
-      return `<tr><td><div class="mname"><span>${esc(m.name)}</span><span style="display:flex;gap:2px"><button class="btn ghost sm" data-act="metricIssue" data-id="${m.id}" title="Raise this measurable as an issue">Issue</button><button class="btn ghost sm" data-act="editMetric" data-id="${m.id}" title="Edit">Edit</button></span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td>
+      return `<tr><td><div class="mname"><span class="mn">${esc(m.name)}${infoBtn(m)}</span><span style="display:flex;gap:2px"><button class="btn ghost sm" data-act="metricIssue" data-id="${m.id}" title="Raise this measurable as an issue">Issue</button><button class="btn ghost sm" data-act="editMetric" data-id="${m.id}" title="Edit">Edit</button></span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td>
       <td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
       ${wk.map(k=>{ const v=m.values&&m.values[k]; const h=k===live?null:metricHit(m,v); return `<td class="v ${h===true?"good":h===false?"bad":""} ${k===cur?"cur":""} ${k===live?"live":""}"><input type="text" inputmode="decimal" id="sc-${m.id}-${k}" data-metric="${m.id}" data-week="${k}" value="${esc(v??"")}" ${S.canWrite===false?"readonly":""} aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`; }).join("")}
       <td class="spark">${spark(m,done)}</td><td class="hit">${scored?`${hits}/${scored}`:"—"}</td></tr>`; }).join("");
     return `<div class="sub-h"><h3>${label}</h3><span class="pill">${ms.length}</span></div><div class="scroll"><table class="sc"><thead><tr><th>Measurable</th><th>Goal</th>${wk.map(k=>`<th class="${k===cur?"cur":""}">${periodLabel(c,k)}${k===live?`<div class="td">to date</div>`:""}</th>`).join("")}<th>Trend</th><th>Hit</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }).join("");
-  return head+tables+`<p style="color:var(--muted);font-size:12px;margin-top:8px">Scroll sideways for earlier periods. The outlined column is the one to fill in before the Level 10: last week, last month, or last quarter.${BOARD==="sales"?" The \"to date\" column is the week or month in progress; it is not scored until the period closes.":""}</p>`;
+  return head+tables+`<p style="color:var(--muted);font-size:12px;margin-top:8px">Scroll sideways for earlier periods. The outlined column is the one to fill in before the Level 10: last week, last month, or last quarter. The \"to date\" column is the week, month or quarter in progress; it is not scored until the period closes.</p>`;
 }
 
 // Rocks
@@ -272,7 +273,7 @@ function meetingScorecard(){
     const rep=lastPeriod(c); const all=periodKeys(c); const upto=all.filter(k=>k<=rep); const live=showsToDate(c)?currentPeriod(c):null; const cols=upto.slice(-n[c]).concat(live?[live]:[]);
     const on=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===true).length, off=ms.filter(m=>metricHit(m,m.values&&m.values[rep])===false).length, blank=ms.length-on-off;
     const rows=ms.map(m=>{ const v=m.values&&m.values[rep]; const h=metricHit(m,v);
-      return `<tr><td><div class="mname"><span>${esc(m.name)}</span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td><td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
+      return `<tr><td><div class="mname"><span class="mn">${esc(m.name)}${infoBtn(m)}</span></div><div class="mown">${esc(memberName(m.ownerId)||"Unassigned")}</div></td><td class="goal num">${esc(m.op)} ${fmtVal(m,m.goal)}</td>
       ${cols.map(k=>{ const x=m.values&&m.values[k]; const hh=k===live?null:metricHit(m,x); const cls=`v ${hh===true?"good":hh===false?"bad":""} ${k===rep?"cur":""} ${k===live?"live":""}`; return (k===rep||k===live)&&S.canWrite!==false?`<td class="${cls}"><input type="text" inputmode="decimal" data-metric="${m.id}" data-week="${k}" value="${esc(x??"")}" aria-label="${esc(m.name)} ${periodLabel(c,k)}"></td>`:`<td class="${cls} num" style="padding:8px 6px;text-align:center">${esc(fmtVal(m,x))}</td>`; }).join("")}
       <td class="hit">${h===true?`<span class="pill good">On</span>`:h===false?`<span class="pill bad">Off</span>`:`<span class="pill">—</span>`}</td><td class="hit"><button class="btn ${h===false?"":"ghost "}sm" data-act="metricIssue" data-id="${m.id}">Issue</button></td></tr>`; }).join("");
     return `<div class="sub-h" style="padding:0 14px"><h3>${label} · ${periodLabel(c,rep)}</h3><span class="m" style="display:flex;gap:10px;font-size:12px;color:var(--muted)"><span class="pill good">${on} on</span><span class="pill bad">${off} off</span>${blank?`<span class="pill">${blank} blank</span>`:""}</span></div>
@@ -336,10 +337,27 @@ function dialog(title, fields, onSave, onDelete){
 const ownerSel=(id,cur)=>`<div class="f"><label for="${id}">Owner</label><select id="${id}"><option value="">Unassigned</option>${[...S.members].sort((a,b)=>a.name.localeCompare(b.name)).map(m=>`<option value="${m.id}" ${m.id===cur?"selected":""}>${esc(m.name)}</option>`).join("")}</select></div>`;
 const txt=(id,label,val,ph="",type="text")=>`<div class="f"><label for="${id}">${label}</label><input type="${type}" id="${id}" value="${esc(val??"")}" placeholder="${esc(ph)}"></div>`;
 
+function metricInfoDialog(m){
+  if(!m) return;
+  const ov=document.createElement("div"); ov.className="ov";
+  const para=t=>t?esc(t).split(/\n+/).map(x=>`<p style="margin:0 0 8px">${x}</p>`).join(""):`<p style="margin:0 0 8px;color:var(--muted)">Not written yet. Use Edit to add it.</p>`;
+  ov.innerHTML=`<div class="dlg" role="dialog" aria-modal="true" aria-label="${esc(m.name)}"><h2>${esc(m.name)}</h2>
+    <div class="m" style="color:var(--muted);font-size:12px;margin-bottom:12px">${esc(memberName(m.ownerId)||"Unassigned")} · ${CADENCES.find(([v])=>v===cadenceOf(m))[1]} · goal ${esc(m.op)} ${fmtVal(m,m.goal)}</div>
+    <h3 style="font-size:13px;margin:0 0 4px">What it measures</h3>${para(m.definition)}
+    <h3 style="font-size:13px;margin:12px 0 4px">How it is collected</h3>${para(m.source)}
+    <div class="foot"><div></div><div style="display:flex;gap:8px">${S.canWrite===false?"":`<button type="button" class="btn" id="infoEdit">Edit</button>`}<button type="button" class="btn primary" id="infoClose">Close</button></div></div></div>`;
+  document.body.appendChild(ov);
+  const close=()=>ov.remove();
+  ov.addEventListener("click",e=>{ if(e.target===ov) close(); });
+  ov.addEventListener("keydown",e=>{ if(e.key==="Escape") close(); });
+  $("#infoClose",ov).onclick=close;
+  const ed=$("#infoEdit",ov); if(ed) ed.onclick=()=>{ close(); metricDialog(m); };
+  $("#infoClose",ov).focus();
+}
 function metricDialog(m){
   m=m||{};
-  dialog(m.id?"Edit measurable":"New measurable", txt("mName","Name",m.name,"e.g. First meetings booked")+ownerSel("mOwner",m.ownerId)+`<div class="frow">${txt("mGoal","Goal",m.goal,"a number, or Yes/No")}<div class="f"><label for="mOp">Goal rule</label><select id="mOp">${[[">=","At least (≥)"],["<=","At most (≤)"],["=","Exactly (=)"]].map(([v,l])=>`<option value="${v}" ${(m.op||">=")===v?"selected":""}>${l}</option>`).join("")}</select></div></div><div class="frow"><div class="f"><label for="mUnit">Unit</label><select id="mUnit">${[["#","Count"],["$","Dollars"],["%","Percent"]].map(([v,l])=>`<option value="${v}" ${(m.unit||"#")===v?"selected":""}>${l}</option>`).join("")}</select></div><div class="f"><label for="mCad">Cadence</label><select id="mCad">${CADENCES.map(([v,l])=>`<option value="${v}" ${cadenceOf(m)===v?"selected":""}>${l}</option>`).join("")}</select></div></div>`,
-    get=>{ const g=get("mGoal"); const data={name:get("mName"),ownerId:get("mOwner"),goal:g!==""&&!isNaN(Number(g))?Number(g):g,op:get("mOp"),unit:get("mUnit"),cadence:get("mCad")}; if(!data.name) return; if(m.id) upd("metrics",m.id,data); else add("metrics",{...data,order:S.metrics.length,values:{},createdAt:todayKey()}); },
+  dialog(m.id?"Edit measurable":"New measurable", txt("mName","Name",m.name,"e.g. First meetings booked")+ownerSel("mOwner",m.ownerId)+`<div class="frow">${txt("mGoal","Goal",m.goal,"a number, or Yes/No")}<div class="f"><label for="mOp">Goal rule</label><select id="mOp">${[[">=","At least (≥)"],["<=","At most (≤)"],["=","Exactly (=)"]].map(([v,l])=>`<option value="${v}" ${(m.op||">=")===v?"selected":""}>${l}</option>`).join("")}</select></div></div><div class="frow"><div class="f"><label for="mUnit">Unit</label><select id="mUnit">${[["#","Count"],["$","Dollars"],["%","Percent"]].map(([v,l])=>`<option value="${v}" ${(m.unit||"#")===v?"selected":""}>${l}</option>`).join("")}</select></div><div class="f"><label for="mCad">Cadence</label><select id="mCad">${CADENCES.map(([v,l])=>`<option value="${v}" ${cadenceOf(m)===v?"selected":""}>${l}</option>`).join("")}</select></div></div><div class="f"><label for="mDef">What it measures</label><textarea id="mDef" placeholder="The definition: what counts and what doesn't">${esc(m.definition??"")}</textarea></div><div class="f"><label for="mSrc">How it is collected</label><textarea id="mSrc" placeholder="Where the number comes from, who enters it and when">${esc(m.source??"")}</textarea></div>`,
+    get=>{ const g=get("mGoal"); const data={name:get("mName"),ownerId:get("mOwner"),goal:g!==""&&!isNaN(Number(g))?Number(g):g,op:get("mOp"),unit:get("mUnit"),cadence:get("mCad"),definition:get("mDef"),source:get("mSrc")}; if(!data.name) return; if(m.id) upd("metrics",m.id,data); else add("metrics",{...data,order:S.metrics.length,values:{},createdAt:todayKey()}); },
     m.id?()=>del("metrics",m.id):null);
 }
 function rockDialog(r){
@@ -402,6 +420,7 @@ document.addEventListener("click", async e=>{
   switch(act){
     case "addMetric": return metricDialog();
     case "editMetric": return metricDialog(byId("metrics"));
+    case "metricInfo": return metricInfoDialog(byId("metrics"));
     case "addRock": return rockDialog();
     case "editRock": return rockDialog(byId("rocks"));
     case "rockStatus": return upd("rocks",id,{status:v,completedAt:v==="done"?todayKey():null});
